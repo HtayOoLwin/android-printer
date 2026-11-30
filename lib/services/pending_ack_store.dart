@@ -70,7 +70,7 @@ class PendingAckStore {
           .where((ack) => ack.jobId.isNotEmpty)
           .toList();
     } catch (_) {
-      return const [];
+      throw StateError('Pending ACK storage is invalid; manual review required.');
     }
   }
 
@@ -98,9 +98,10 @@ class PendingAckStore {
 
   Future<void> _save(List<PendingPrintAck> items) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
+    final saved = await prefs.setString(
       _key,
       jsonEncode(items.map((item) => item.toJson()).toList()),
     );
+    if (!saved) throw StateError('Unable to persist print ACK. Review server claim.');
   }
 }

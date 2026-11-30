@@ -69,6 +69,9 @@ class ErpNextPrintService {
       return const [];
     }
 
+    if (message['protocol_version'] != 2) {
+      throw StateError('Deploy protected kitchen print APIs v2 before printing.');
+    }
     final rawJobs = message['jobs'];
     if (rawJobs is! List) {
       return const [];
@@ -143,8 +146,28 @@ class ErpNextPrintService {
     }
   }
 
+  Future<PrintJob?> claimKitchenJob(PrintJob preview) async {
+    final response = await _requestJson(
+      method: 'POST',
+      path: '/api/method/bcn_claim_kitchen_print',
+      form: {'sales_order': preview.salesOrder, 'printer_name': preview.printerName},
+    );
+    final message = response['message'];
+    if (message is! Map || message['protocol_version'] != 2) {
+      throw StateError('Invalid kitchen claim response.');
+    }
+    if (message['job'] == null) return null;
+    final job = PrintJob.fromJson(Map<String, dynamic>.from(message['job'] as Map));
+    if (job.jobId.isEmpty || job.salesOrder != preview.salesOrder ||
+        job.printerName != preview.printerName || job.items.isEmpty) {
+      throw StateError('Invalid claimed kitchen job; review server claim.');
+    }
+    return job;
+  }
+
   Future<void> markPrinted(PrintJob job) {
     return markPrintedValues(
+      jobId: job.jobId,
       salesOrder: job.salesOrder,
       printerName: job.printerName,
       items: job.items.map((item) => item.toAckJson()).toList(),
@@ -152,20 +175,30 @@ class ErpNextPrintService {
   }
 
   Future<void> markPrintedValues({
+    required String jobId,
     required String salesOrder,
     required String printerName,
     required List<Map<String, dynamic>> items,
   }) async {
-    await _requestJson(
+    if (jobId.contains('::') || jobId.isEmpty) {
+      throw StateError('Legacy ACK requires manual reconciliation before migration.');
+    }
+    final response = await _requestJson(
       method: 'POST',
       path: '/api/method/bcn_update_print_job',
       form: {
+        'job_id': jobId,
         'sales_order': salesOrder,
         'printer_name': printerName,
         'success': '1',
         'items': jsonEncode(items),
       },
     );
+    final message = response['message'];
+    if (message is! Map || message['success'] != true ||
+        message['job_id'] != jobId || message['status'] != 'Printed') {
+      throw StateError('Kitchen ACK not confirmed; retained for retry.');
+    }
   }
 
   Future<Map<String, dynamic>> _requestJson({

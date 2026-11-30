@@ -314,6 +314,13 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
       throw Exception('Login to ERPNext first.');
     }
 
+    for (final ack in await _pendingAckStore.load()) {
+      await service.markPrintedValues(
+        jobId: ack.jobId, salesOrder: ack.salesOrder,
+        printerName: ack.printerName, items: ack.items,
+      );
+      await _pendingAckStore.remove(ack.jobId);
+    }
     final jobs = await service.getPendingJobs();
 
     if (!mounted) return;
@@ -344,21 +351,24 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
           'Printing ${job.tableNumber} → ${printer.name} ...',
         );
 
-        await _printJob(job, printer);
+        final claimed = await service.claimKitchenJob(job);
+        if (claimed == null) continue;
+        await _printJob(claimed, printer);
 
         // Persist ACK before calling ERPNext. If the printer succeeds but the
         // network drops during ACK, background retry will send only the ACK
         // instead of printing the same ticket again.
-        final ack = PendingPrintAck.fromJob(job);
+        final ack = PendingPrintAck.fromJob(claimed);
         await _pendingAckStore.add(ack);
 
         await service.markPrintedValues(
+          jobId: ack.jobId,
           salesOrder: ack.salesOrder,
           printerName: ack.printerName,
           items: ack.items,
         );
 
-        await _pendingAckStore.remove(job.jobId);
+        await _pendingAckStore.remove(ack.jobId);
         successCount += 1;
       } catch (error) {
         errors.add(

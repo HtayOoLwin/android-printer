@@ -293,6 +293,7 @@ Future<Future<void> Function()> _startWorker(ServiceInstance? service) async {
 
     for (final ack in pendingAcks) {
       await client.markPrintedValues(
+        jobId: ack.jobId,
         salesOrder: ack.salesOrder,
         printerName: ack.printerName,
         items: ack.items,
@@ -365,20 +366,23 @@ Future<Future<void> Function()> _startWorker(ServiceInstance? service) async {
             pending: jobs.length,
           );
 
-          await printJob(job, printer);
+          final claimed = await client.claimKitchenJob(job);
+          if (claimed == null) continue;
+          await printJob(claimed, printer);
 
           // Persist the successful printer write before calling ERPNext.
           // If the network drops during ACK, the next cycle retries only ACK.
-          final ack = PendingPrintAck.fromJob(job);
+          final ack = PendingPrintAck.fromJob(claimed);
           await pendingAckStore.add(ack);
 
           await client.markPrintedValues(
-            salesOrder: ack.salesOrder,
+            jobId: ack.jobId,
+        salesOrder: ack.salesOrder,
             printerName: ack.printerName,
             items: ack.items,
           );
 
-          await pendingAckStore.remove(job.jobId);
+          await pendingAckStore.remove(ack.jobId);
           printed += 1;
         } catch (error) {
           failed += 1;
