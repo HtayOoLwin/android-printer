@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:print_bluetooth_thermal/print_bluetooth_thermal.dart';
 
 class BluetoothPrinterDevice {
@@ -14,14 +15,17 @@ class BluetoothPrinterService {
   String? _connectedMac;
 
   Future<bool> isBluetoothEnabled() {
+    if (Platform.isWindows) return Future.value(false);
     return PrintBluetoothThermal.bluetoothEnabled;
   }
 
   Future<bool> hasPermission() {
+    if (Platform.isWindows) return Future.value(false);
     return PrintBluetoothThermal.isPermissionBluetoothGranted;
   }
 
   Future<List<BluetoothPrinterDevice>> pairedDevices() async {
+    if (Platform.isWindows) return [];
     final devices = await PrintBluetoothThermal.pairedBluetooths;
 
     return devices
@@ -35,6 +39,7 @@ class BluetoothPrinterService {
   }
 
   Future<void> connect(String macAddress) async {
+    if (Platform.isWindows) throw UnsupportedError('Use a Wi-Fi printer on Windows.');
     final connected = await PrintBluetoothThermal.connect(
       macPrinterAddress: macAddress,
     );
@@ -54,6 +59,7 @@ class BluetoothPrinterService {
     required String macAddress,
     required List<int> bytes,
   }) async {
+    if (Platform.isWindows) throw UnsupportedError('Use a Wi-Fi printer on Windows.');
     final alreadyConnected = await PrintBluetoothThermal.connectionStatus;
 
     if (alreadyConnected && _connectedMac != macAddress) {
@@ -73,6 +79,7 @@ class BluetoothPrinterService {
   }
 
   Future<void> disconnect() async {
+    if (Platform.isWindows) return;
     final connected = await PrintBluetoothThermal.connectionStatus;
     if (connected) {
       await PrintBluetoothThermal.disconnect;

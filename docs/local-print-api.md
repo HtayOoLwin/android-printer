@@ -9,3 +9,6 @@ POST /print (application/json):
 Cashier: print_type cashier_bill, printer_name Cashier, html_content using existing receipt/item/summary markup, clearly labelled offline.
 202 means queued. Repeat identical JSON with same ID to obtain status; changed payload returns 409. Printed means transport write completed, not verified physical output. Unknown requires manual review, never automatic retry. Deliberate reprint uses a new ID. Queue retains IDs (10,000 cap); do not clear app data with pending jobs.
 Test without internet but with Wi-Fi: health, submit, status, duplicate, restart, duplicate again, invalid token, missing printer, interrupted print, then reconnect and verify online printing. Restaurant App and ERPNext reconciliation are not implemented here.
+
+## Windows desktop
+Run `flutter create --platforms=windows .` if the platform folder is absent, then `flutter pub get` and `flutter run -d windows`. The desktop worker uses a Dart timer instead of the Android/iOS background plugin. Wi-Fi TCP printers only for now. Keep the Windows app open (minimizing is fine); exiting stops the worker. Enable Local Print Server and test `http://127.0.0.1:8080/health` on the same computer with the bearer token. Allow private-network firewall access only if other LAN devices need to connect.

@@ -486,7 +486,7 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
   }
   Future<void> _setAutoPrint(bool enabled) async {
     if (!enabled) {
-      stopPrinterBackgroundService();
+      await stopPrinterBackgroundService();
 
       if (!mounted) return;
       setState(() {
@@ -813,7 +813,7 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
 
   Future<void> _logout() async {
     if (_autoPrint) {
-      stopPrinterBackgroundService();
+      await stopPrinterBackgroundService();
     }
     await _serverSettingsStore.save(ServerSettings(
       baseUrl: _serverUrlController.text.trim(),

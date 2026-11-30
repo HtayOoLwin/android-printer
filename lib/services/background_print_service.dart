@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui';
 
 import 'package:flutter_background_service/flutter_background_service.dart';
@@ -18,8 +19,13 @@ import 'wifi_printer_service.dart';
 import 'local_print_server.dart';
 
 const _notificationId = 9017;
+final _windowsEvents = StreamController<Map<String, dynamic>?>.broadcast();
+Future<void> Function()? _windowsStop;
+Future<void>? _windowsStopping;
+bool _windowsStarting = false;
 
 Future<void> initializePrinterBackgroundService() async {
+  if (Platform.isWindows) return;
   final service = FlutterBackgroundService();
 
   await service.configure(
@@ -42,10 +48,22 @@ Future<void> initializePrinterBackgroundService() async {
 }
 
 Future<bool> isPrinterBackgroundRunning() {
+  if (Platform.isWindows) return Future.value(_windowsStop != null || _windowsStarting || _windowsStopping != null);
   return FlutterBackgroundService().isRunning();
 }
 
 Future<void> startPrinterBackgroundService() async {
+  if (Platform.isWindows) {
+    if (_windowsStarting || _windowsStop != null) return;
+    _windowsStarting = true;
+    try {
+      await _windowsStopping;
+      _windowsStop = await _startWorker(null);
+    } finally {
+      _windowsStarting = false;
+    }
+    return;
+  }
   final service = FlutterBackgroundService();
   final running = await service.isRunning();
 
@@ -54,18 +72,38 @@ Future<void> startPrinterBackgroundService() async {
   }
 }
 
-void stopPrinterBackgroundService() {
+Future<void> stopPrinterBackgroundService() async {
+  if (Platform.isWindows) {
+    while (_windowsStarting) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    if (_windowsStopping != null) {
+      await _windowsStopping;
+      return;
+    }
+    final stop = _windowsStop;
+    if (stop == null) return;
+    _windowsStop = null;
+    final pending = stop();
+    _windowsStopping = pending;
+    try { await pending; } finally { _windowsStopping = null; }
+    return;
+  }
   FlutterBackgroundService().invoke('stopService');
 }
 
 Stream<Map<String, dynamic>?> printerBackgroundStatusStream() {
+  if (Platform.isWindows) return _windowsEvents.stream;
   return FlutterBackgroundService().on('worker_status');
 }
 
 @pragma('vm:entry-point')
 void printerBackgroundOnStart(ServiceInstance service) async {
   DartPluginRegistrant.ensureInitialized();
+  await _startWorker(service);
+}
 
+Future<Future<void> Function()> _startWorker(ServiceInstance? service) async {
   final printerSettingsStore = PrinterSettingsStore();
   final counterSyncStore = KitchenCounterSyncStore();
   final serverSettingsStore = ServerSettingsStore();
@@ -77,6 +115,7 @@ void printerBackgroundOnStart(ServiceInstance service) async {
 
   ErpNextPrintService? erpNextService;
   bool processing = false;
+  bool stopping = false;
   Timer? timer;
 
   Future<void> emitStatus(
@@ -91,15 +130,17 @@ void printerBackgroundOnStart(ServiceInstance service) async {
       );
     }
 
-    service.invoke(
-      'worker_status',
-      {
+    final event = <String, dynamic>{
         'message': message,
         'pending': pending,
         'error': error,
         'time': DateTime.now().toIso8601String(),
-      },
-    );
+    };
+    if (service == null) {
+      _windowsEvents.add(event);
+    } else {
+      service.invoke('worker_status', event);
+    }
   }
 
   Future<ErpNextPrintService> getConnectedService() async {
@@ -267,7 +308,7 @@ void printerBackgroundOnStart(ServiceInstance service) async {
     printCashier: printCashierBill,
   );
   Future<void> runCycle() async {
-    if (processing) {
+    if (processing || stopping) {
       return;
     }
 
@@ -385,7 +426,9 @@ void printerBackgroundOnStart(ServiceInstance service) async {
     }
   }
 
-  service.on('stopService').listen((event) async {
+  Future<void> stop() async {
+    if (stopping) return;
+    stopping = true;
     timer?.cancel();
     await localServer.stop();
     while (processing) {
@@ -393,8 +436,9 @@ void printerBackgroundOnStart(ServiceInstance service) async {
     }
     await localServer.stop();
     await bluetoothService.disconnect();
-    service.stopSelf();
-  });
+    service?.stopSelf();
+  }
+  service?.on('stopService').listen((event) async { await stop(); });
 
   if (service is AndroidServiceInstance) {
     await service.setAsForegroundService();
@@ -407,5 +451,6 @@ void printerBackgroundOnStart(ServiceInstance service) async {
     (_) => runCycle(),
   );
 
-  await runCycle();
+  unawaited(runCycle());
+  return stop;
 }
