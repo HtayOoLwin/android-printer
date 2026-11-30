@@ -1130,6 +1130,12 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
             icon: const Icon(Icons.refresh),
           ),
         ]),
+        OutlinedButton.icon(
+          onPressed: _busy ? null : _configureLocalPrint,
+          icon: const Icon(Icons.wifi),
+          label: const Text('Local Print Server'),
+        ),
+        const SizedBox(height: 12),
         _buildPrinterEditor(),
         const SizedBox(height: 20),
         Text('Saved Printers (Read Only)', style: Theme.of(context).textTheme.titleLarge),
