@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'models/print_job.dart';
 import 'models/printer_config.dart';
 import 'services/background_print_service.dart';
+import 'services/local_print_server.dart';
 import 'services/bluetooth_printer_service.dart';
 import 'services/erpnext_print_service.dart';
 import 'services/kitchen_ticket_builder.dart';
@@ -304,6 +305,10 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
   }
 
   Future<void> _printPendingJobs() async {
+    if (await isPrinterBackgroundRunning()) {
+      _setStatus('Stop background worker before manual printing.');
+      return;
+    }
     final service = _erpNextService;
     if (service == null || !service.isLoggedIn) {
       throw Exception('Login to ERPNext first.');
@@ -441,6 +446,44 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
     );
   }
 
+  Future<void> _configureLocalPrint() async {
+    try {
+      final enabled = await LocalPrintSettings.enabled();
+      final token = await LocalPrintSettings.token();
+      final addresses = await LocalPrintSettings.addresses();
+      if (!mounted) return;
+      final selected = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Local Print Server'),
+          content: SingleChildScrollView(child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(enabled ? 'Local server enabled' : 'Local server disabled'),
+              const Text('Trusted local Wi-Fi only.'),
+              SelectableText(addresses.isEmpty ? 'No IPv4 address found' : addresses.join('\n')),
+              const Text('Bearer token (keep private):'),
+              SelectableText(token),
+            ],
+          )),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Disable')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Enable')),
+          ],
+        ),
+      );
+      if (selected == null) return;
+      await LocalPrintSettings.setEnabled(selected);
+      if (selected) await startPrinterBackgroundService();
+      if (!mounted) return;
+      if (selected) setState(() => _autoPrint = true);
+      _setStatus(selected ? 'Local print enabled. Check /health.' : 'Local print disabled.');
+    } catch (error) {
+      _setStatus('Local server error: $error');
+    }
+  }
   Future<void> _setAutoPrint(bool enabled) async {
     if (!enabled) {
       stopPrinterBackgroundService();
@@ -939,7 +982,9 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
                 fontSize: 20, fontWeight: FontWeight.bold)),
             ),
           ]),
-          _buildPrinterEditor(),
+          OutlinedButton.icon(onPressed: _busy ? null : _configureLocalPrint,
+          icon: const Icon(Icons.wifi), label: const Text('Local Print Server')),
+        _buildPrinterEditor(),
         ],
       );
     }
@@ -1115,6 +1160,8 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
             const Icon(Icons.print, size: 64),
             const SizedBox(height: 12),
             _buildServerCard(),
+            OutlinedButton.icon(onPressed: _busy ? null : _configureLocalPrint,
+              icon: const Icon(Icons.wifi), label: const Text('Local Print Server')),
             Card(child: Padding(
               padding: const EdgeInsets.all(12), child: Text(_status),
             )),

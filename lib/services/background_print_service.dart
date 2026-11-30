@@ -15,6 +15,7 @@ import 'pending_ack_store.dart';
 import 'printer_settings_store.dart';
 import 'server_settings_store.dart';
 import 'wifi_printer_service.dart';
+import 'local_print_server.dart';
 
 const _notificationId = 9017;
 
@@ -260,6 +261,11 @@ void printerBackgroundOnStart(ServiceInstance service) async {
     }
   }
 
+  final localServer = LocalPrintServer(
+    loadPrinters: printerSettingsStore.loadPrinters,
+    printKitchen: printJob,
+    printCashier: printCashierBill,
+  );
   Future<void> runCycle() async {
     if (processing) {
       return;
@@ -268,6 +274,16 @@ void printerBackgroundOnStart(ServiceInstance service) async {
     processing = true;
 
     try {
+      try {
+        if (await LocalPrintSettings.enabled()) {
+          await localServer.start();
+          await localServer.drainOne();
+        } else {
+          await localServer.stop();
+        }
+      } catch (error) {
+        await emitStatus('Local print error: $error', error: true);
+      }
       final client = await getConnectedService();
       // Retry queued printer settings independently of print jobs.
       await counterSyncStore.flush(client);
@@ -371,6 +387,11 @@ void printerBackgroundOnStart(ServiceInstance service) async {
 
   service.on('stopService').listen((event) async {
     timer?.cancel();
+    await localServer.stop();
+    while (processing) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    await localServer.stop();
     await bluetoothService.disconnect();
     service.stopSelf();
   });
