@@ -1396,6 +1396,7 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
                   DropdownMenuItem(value: PrinterRasterMode.standard, child: Text('Standard Raster')),
                   DropdownMenuItem(value: PrinterRasterMode.fast, child: Text('Fast Raster')),
                   DropdownMenuItem(value: PrinterRasterMode.compatibility, child: Text('Compatibility (GS ( L)')),
+                  DropdownMenuItem(value: PrinterRasterMode.bitImage, child: Text('Bit Image (ESC *)')),
                 ],
                 onChanged: _busy ? null : (mode) {
                   if (mode != null) setState(() => _rasterMode = mode);

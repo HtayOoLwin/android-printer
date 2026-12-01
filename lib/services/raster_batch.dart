@@ -20,6 +20,10 @@ class RasterBatch {
       bytes.addAll(generator.imageRaster(image, align: align));
       return;
     }
+    if (mode == PrinterRasterMode.bitImage) {
+      bytes.addAll(generator.image(image, align: align));
+      return;
+    }
     if (mode == PrinterRasterMode.compatibility) {
       bytes.addAll(generator.imageRaster(
         image, align: align, imageFn: PosImageFn.graphics,
