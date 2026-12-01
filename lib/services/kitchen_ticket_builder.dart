@@ -69,7 +69,7 @@ class KitchenTicketBuilder {
     final raster = RasterBatch(generator, bytes, rasterMode);
 
     // Keep line spacing consistent.
-    bytes.addAll([0x1B, 0x33, 18]);
+    bytes.addAll([0x1B, 0x33, rasterMode == PrinterRasterMode.hybrid ? 30 : 18]);
 
     // Two compact rows: Sales Order / Waiter and Table / Order Date-Time.
     // Keep old payloads printable while the ERPNext API is being updated.
@@ -160,6 +160,8 @@ class KitchenTicketBuilder {
     required int paperWidth,
   }) async {
     final width = paperWidth == 58 ? 384 : 576;
+    if (raster.tryTextRow([left, right], [0.5, 0.5],
+        paperWidth: paperWidth, aligns: [PosAlign.left, PosAlign.right])) return;
     final columnWidth = (width - 12) / 2;
     final fontSize = paperWidth == 58 ? 16.0 : 20.0;
     final leftParagraph = _headerParagraph(
@@ -259,6 +261,7 @@ class KitchenTicketBuilder {
     required bool bold,
     required double fontSize,
   }) async {
+    if (raster.tryTextRow([text], [1], paperWidth: paperWidth, bold: bold)) return;
     final image = await _renderTextImage(
       text: text,
       paperWidth: paperWidth,

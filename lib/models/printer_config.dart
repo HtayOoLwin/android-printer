@@ -1,6 +1,6 @@
 enum PrinterConnectionType { wifi, bluetooth }
 
-enum PrinterRasterMode { standard, fast, compatibility, bitImage }
+enum PrinterRasterMode { standard, fast, compatibility, bitImage, hybrid }
 
 class PrinterConfig {
   const PrinterConfig({

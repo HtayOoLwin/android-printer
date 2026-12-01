@@ -15,12 +15,58 @@ class RasterBatch {
   final List<img.Image> _rows = [];
   int _height = 0;
 
+  /// Use native font A only when every cell is printable ASCII and fits.
+  /// Otherwise preserve the existing Unicode image rendering for the whole row.
+  bool tryTextRow(
+    List<String> cells,
+    List<double> ratios, {
+    required int paperWidth,
+    List<PosAlign>? aligns,
+    bool bold = false,
+  }) {
+    if (mode != PrinterRasterMode.hybrid) return false;
+    final line = formatNativeRow(cells, ratios,
+        columns: paperWidth == 58 ? 32 : 48, aligns: aligns);
+    if (line == null) return false;
+    flush();
+    bytes.addAll(generator.text(line,
+        styles: PosStyles(align: PosAlign.left, bold: bold, fontType: PosFontType.fontA)));
+    return true;
+  }
+
+  static String? formatNativeRow(
+    List<String> cells,
+    List<double> ratios, {
+    required int columns,
+    List<PosAlign>? aligns,
+  }) {
+    if (cells.isEmpty || cells.length != ratios.length ||
+        (aligns != null && aligns.length != cells.length)) return null;
+    if (cells.any((cell) => cell.codeUnits.any((c) => c < 32 || c > 126))) return null;
+    final parts = <String>[];
+    var used = 0;
+    for (var i = 0; i < cells.length; i++) {
+      final width = i == cells.length - 1
+          ? columns - used
+          : (columns * ratios[i]).floor();
+      final cell = cells[i];
+      if (width < 0 || cell.length > width) return null;
+      final gap = width - cell.length;
+      final alignment = aligns?[i] ?? PosAlign.left;
+      final left = alignment == PosAlign.right ? gap
+          : alignment == PosAlign.center ? gap ~/ 2 : 0;
+      parts.add(cell.padLeft(cell.length + left).padRight(width));
+      used += width;
+    }
+    return parts.join();
+  }
+
   void add(img.Image image, {PosAlign align = PosAlign.left}) {
     if (mode == PrinterRasterMode.standard) {
       bytes.addAll(generator.imageRaster(image, align: align));
       return;
     }
-    if (mode == PrinterRasterMode.bitImage) {
+    if (mode == PrinterRasterMode.bitImage || mode == PrinterRasterMode.hybrid) {
       bytes.addAll(generator.image(image, align: align));
       return;
     }

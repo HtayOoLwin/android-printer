@@ -93,6 +93,14 @@ class CashierBillTicketBuilder {
       double minRowHeight = 0,
       bool fitFirstCell = false,
     }) async {
+      final nativeAligns = aligns?.map((align) {
+        if (align == ui.TextAlign.right || align == ui.TextAlign.end) return PosAlign.right;
+        if (align == ui.TextAlign.center) return PosAlign.center;
+        return PosAlign.left;
+      }).toList();
+      if (raster.tryTextRow(cells, ratios, paperWidth: paperWidth,
+          aligns: nativeAligns, bold: bold)) return;
+
       final image = await _rasterRow(
         cells: cells,
         ratios: ratios,
@@ -113,6 +121,11 @@ class CashierBillTicketBuilder {
     // ========================================================
 
     Future<void> addRule() async {
+      if (rasterMode == PrinterRasterMode.hybrid) {
+        raster.flush();
+        bytes.addAll(generator.hr(ch: '-'));
+        return;
+      }
       final picture = ui.PictureRecorder();
 
       final canvas = ui.Canvas(picture);
