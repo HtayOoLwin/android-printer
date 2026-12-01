@@ -12,7 +12,7 @@ import 'package:html/parser.dart' as html_parser;
 import 'package:html/dom.dart' as dom;
 import 'package:image/image.dart' as img;
 
-/// Render cashier receipts using native ASCII rows in Hybrid mode.
+/// Render cashier receipts with identical text geometry in every mode.
 /// Supports Myanmar Unicode rendering.
 ///
 /// Print darkness improvements:
@@ -20,7 +20,7 @@ import 'package:image/image.dart' as img;
 /// 2. Pure black/white image conversion.
 ///
 /// Raster item detail cells use 20 dots; other raster text uses 22 dots.
-/// Hybrid native rows use the printer's normal fixed-size font A.
+/// Hybrid uses packed raster transport, never the printer's built-in font.
 /// Emphasize headings and totals with weight, not size.
 class CashierBillTicketBuilder {
   Future<List<int>> build({
@@ -76,13 +76,22 @@ class CashierBillTicketBuilder {
 
     // Reset retained printer state at the start of every receipt.
     final bytes = <int>[0x1b, 0x40, 0x1d, 0x21, 0x00];
-    // Keep native ASCII in Hybrid mode; send only fallback rows as
-    // packed GS v 0 images rather than ESC * 24-dot strips.
+    // Render every mode using the same text layout. Hybrid changes only
+    // the raster transport, preserving the configured font sizes.
     final raster = RasterBatch(generator, bytes, rasterMode);
     const receiptFontSize = 22.0;
     const itemNameFontSize = 20.0;
-    // Keep the confirmed item typography intact; optimize only transport.
-    final itemStream = PackedRasterStream(width, bytes);
+    // Stream the whole receipt in Hybrid mode, retaining the 4 KiB
+    // block cap and dot-feed optimization for blank scanlines.
+    final receiptStream = PackedRasterStream(width, bytes);
+
+    void emitImage(img.Image image) {
+      if (rasterMode == PrinterRasterMode.hybrid) {
+        receiptStream.add(image);
+      } else {
+        raster.add(image);
+      }
+    }
     // Cashier receipts are rasterized, not rendered by a CSS engine.
     const itemRatios = <double>[0.20, 0.55, 0.25];
 
@@ -100,17 +109,6 @@ class CashierBillTicketBuilder {
       List<double>? cellFontSizes,
       bool itemDetail = false,
     }) async {
-      final nativeAligns = aligns?.map((align) {
-        if (align == ui.TextAlign.right || align == ui.TextAlign.end) {
-          return PosAlign.right;
-        }
-        if (align == ui.TextAlign.center) return PosAlign.center;
-        return PosAlign.left;
-      }).toList();
-      if (!itemDetail && raster.tryTextRow(cells, ratios, paperWidth: paperWidth,
-          aligns: nativeAligns, bold: bold)) {
-        return;
-      }
       final image = await _rasterRow(
         cells: cells,
         ratios: ratios,
@@ -124,16 +122,7 @@ class CashierBillTicketBuilder {
         consistentItemFont: itemDetail,
       );
 
-      if (rasterMode == PrinterRasterMode.hybrid) {
-        raster.flush();
-        if (itemDetail) {
-          itemStream.add(image);
-        } else {
-          bytes.addAll(PackedRaster.encode(image));
-        }
-      } else {
-        raster.add(image);
-      }
+      emitImage(image);
     }
 
     // ========================================================
@@ -141,12 +130,6 @@ class CashierBillTicketBuilder {
     // ========================================================
 
     Future<void> addRule() async {
-      if (rasterMode == PrinterRasterMode.hybrid) {
-        raster.flush();
-        bytes.addAll([0x1d, 0x21, 0x00]);
-        bytes.addAll(generator.hr(ch: '-'));
-        return;
-      }
       final picture = ui.PictureRecorder();
 
       final canvas = ui.Canvas(picture);
@@ -172,7 +155,7 @@ class CashierBillTicketBuilder {
           .endRecording()
           .toImage(width, 16);
 
-      raster.add(await _convert(bitmap), align: PosAlign.center);
+      emitImage(await _convert(bitmap));
     }
 
     // ========================================================
@@ -356,7 +339,6 @@ class CashierBillTicketBuilder {
       );
     }
 
-    itemStream.finish();
     await addRule();
 
     // ========================================================
@@ -426,6 +408,7 @@ class CashierBillTicketBuilder {
     // Feed and Cut
     // ========================================================
 
+    receiptStream.finish();
     raster.flush();
     bytes.addAll(generator.feed(2));
     bytes.addAll(generator.cut());
