@@ -11,14 +11,15 @@ import 'package:html/parser.dart' as html_parser;
 import 'package:html/dom.dart' as dom;
 import 'package:image/image.dart' as img;
 
-/// Render cashier receipts as uniform full-width raster rows.
+/// Render cashier receipts using native ASCII rows in Hybrid mode.
 /// Supports Myanmar Unicode rendering.
 ///
 /// Print darkness improvements:
 /// 1. Stronger font weight.
 /// 2. Pure black/white image conversion.
 ///
-/// Item names use 20 dots; all other receipt text uses 22 dots.
+/// Raster item names use 20 dots; other raster text uses 22 dots.
+/// Hybrid native rows use the printer's normal fixed-size font A.
 /// Emphasize headings and totals with weight, not size.
 class CashierBillTicketBuilder {
   Future<List<int>> build({
@@ -74,13 +75,9 @@ class CashierBillTicketBuilder {
 
     // Reset retained printer state at the start of every receipt.
     final bytes = <int>[0x1b, 0x40, 0x1d, 0x21, 0x00];
-    // Cashier receipts must not switch between the printer's native font
-    // and Unicode images. Use bounded raster batches for the Hybrid preset;
-    // retain explicit alternative modes for printer compatibility testing.
-    final effectiveMode = rasterMode == PrinterRasterMode.hybrid
-        ? PrinterRasterMode.fast
-        : rasterMode;
-    final raster = RasterBatch(generator, bytes, effectiveMode);
+    // Restore the original fast native/ESC* hybrid path. Keep Fast mode
+    // available separately when exact raster font sizes are required.
+    final raster = RasterBatch(generator, bytes, rasterMode);
     const receiptFontSize = 22.0;
     const itemNameFontSize = 20.0;
     // Cashier receipts are rasterized, not rendered by a CSS engine.
@@ -99,7 +96,17 @@ class CashierBillTicketBuilder {
       double minRowHeight = 0,
       List<double>? cellFontSizes,
     }) async {
-
+      final nativeAligns = aligns?.map((align) {
+        if (align == ui.TextAlign.right || align == ui.TextAlign.end) {
+          return PosAlign.right;
+        }
+        if (align == ui.TextAlign.center) return PosAlign.center;
+        return PosAlign.left;
+      }).toList();
+      if (raster.tryTextRow(cells, ratios, paperWidth: paperWidth,
+          aligns: nativeAligns, bold: bold)) {
+        return;
+      }
       final image = await _rasterRow(
         cells: cells,
         ratios: ratios,
@@ -120,6 +127,12 @@ class CashierBillTicketBuilder {
     // ========================================================
 
     Future<void> addRule() async {
+      if (rasterMode == PrinterRasterMode.hybrid) {
+        raster.flush();
+        bytes.addAll([0x1d, 0x21, 0x00]);
+        bytes.addAll(generator.hr(ch: '-'));
+        return;
+      }
       final picture = ui.PictureRecorder();
 
       final canvas = ui.Canvas(picture);
