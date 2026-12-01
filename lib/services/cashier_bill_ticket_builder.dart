@@ -18,7 +18,7 @@ import 'package:image/image.dart' as img;
 /// 1. Stronger font weight.
 /// 2. Pure black/white image conversion.
 ///
-/// All receipt text uses the same 20-dot logical font size.
+/// Item names use 20 dots; all other receipt text uses 22 dots.
 /// Emphasize headings and totals with weight, not size.
 class CashierBillTicketBuilder {
   Future<List<int>> build({
@@ -81,7 +81,8 @@ class CashierBillTicketBuilder {
         ? PrinterRasterMode.fast
         : rasterMode;
     final raster = RasterBatch(generator, bytes, effectiveMode);
-    const receiptFontSize = 20.0;
+    const receiptFontSize = 22.0;
+    const itemNameFontSize = 20.0;
     // Cashier receipts are rasterized, not rendered by a CSS engine.
     const itemRatios = <double>[0.20, 0.55, 0.25];
 
@@ -96,6 +97,7 @@ class CashierBillTicketBuilder {
       bool bold = false,
       double bottomGap = 3,
       double minRowHeight = 0,
+      List<double>? cellFontSizes,
     }) async {
 
       final image = await _rasterRow(
@@ -105,6 +107,7 @@ class CashierBillTicketBuilder {
         aligns: aligns,
         bold: bold,
         fontSize: receiptFontSize,
+        cellFontSizes: cellFontSizes,
         bottomGap: bottomGap,
         minRowHeight: minRowHeight,
       );
@@ -232,8 +235,8 @@ class CashierBillTicketBuilder {
 
         // Check whether both sides fit at their intended font size.
         // Keep a little breathing room between the invoice/table and time.
-        final leftWidth = _measureTextWidth(leftText, 20);
-        final rightWidth = _measureTextWidth(checkText, 20);
+        final leftWidth = _measureTextWidth(leftText, receiptFontSize);
+        final rightWidth = _measureTextWidth(checkText, receiptFontSize);
         final availableWidth = width.toDouble() - 16;
         const columnGap = 12.0;
 
@@ -320,6 +323,7 @@ class CashierBillTicketBuilder {
         bottomGap: 3,
         // Keep a compact common row height; wrap instead of shrinking text.
         minRowHeight: 32,
+        cellFontSizes: const [receiptFontSize, itemNameFontSize, receiptFontSize],
       );
     }
 
@@ -438,6 +442,7 @@ class CashierBillTicketBuilder {
     List<ui.TextAlign>? aligns,
     required bool bold,
     required double fontSize,
+    List<double>? cellFontSizes,
     required double bottomGap,
     required double minRowHeight,
   }) async {
@@ -466,7 +471,7 @@ class CashierBillTicketBuilder {
         )
           ..pushStyle(
             ui.TextStyle(
-              fontSize: fontSize,
+              fontSize: cellFontSizes?[i] ?? fontSize,
               color: const ui.Color(0xFF000000),
 
               // Increase font weight without
