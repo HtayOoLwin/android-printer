@@ -19,7 +19,7 @@ import 'package:image/image.dart' as img;
 /// 1. Stronger font weight.
 /// 2. Pure black/white image conversion.
 ///
-/// Raster item names use 20 dots; other raster text uses 22 dots.
+/// Raster item detail cells use 20 dots; other raster text uses 22 dots.
 /// Hybrid native rows use the printer's normal fixed-size font A.
 /// Emphasize headings and totals with weight, not size.
 class CashierBillTicketBuilder {
@@ -375,7 +375,7 @@ class CashierBillTicketBuilder {
         // Compact spacing reduces paper feed and raster data.
         minRowHeight: 28,
         itemDetail: true,
-        cellFontSizes: const [receiptFontSize, itemNameFontSize, receiptFontSize],
+        cellFontSizes: const [itemNameFontSize, itemNameFontSize, itemNameFontSize],
       );
     }
 
