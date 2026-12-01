@@ -161,7 +161,9 @@ class KitchenTicketBuilder {
   }) async {
     final width = paperWidth == 58 ? 384 : 576;
     if (raster.tryTextRow([left, right], [0.5, 0.5],
-        paperWidth: paperWidth, aligns: [PosAlign.left, PosAlign.right])) return;
+        paperWidth: paperWidth, aligns: [PosAlign.left, PosAlign.right])) {
+      return;
+    }
     final columnWidth = (width - 12) / 2;
     final fontSize = paperWidth == 58 ? 16.0 : 20.0;
     final leftParagraph = _headerParagraph(

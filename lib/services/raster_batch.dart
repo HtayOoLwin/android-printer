@@ -41,7 +41,9 @@ class RasterBatch {
     List<PosAlign>? aligns,
   }) {
     if (cells.isEmpty || cells.length != ratios.length ||
-        (aligns != null && aligns.length != cells.length)) return null;
+        (aligns != null && aligns.length != cells.length)) {
+      return null;
+    }
     if (cells.any((cell) => cell.codeUnits.any((c) => c < 32 || c > 126))) return null;
     final parts = <String>[];
     var used = 0;

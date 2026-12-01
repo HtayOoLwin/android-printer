@@ -1,6 +1,6 @@
 import 'package:esc_pos_utils_plus/esc_pos_utils_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
-import '../lib/services/raster_batch.dart';
+import 'package:android_printer/services/raster_batch.dart';
 
 void main() {
   test('native row aligns amount without truncation', () {

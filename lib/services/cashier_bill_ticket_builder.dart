@@ -99,7 +99,9 @@ class CashierBillTicketBuilder {
         return PosAlign.left;
       }).toList();
       if (raster.tryTextRow(cells, ratios, paperWidth: paperWidth,
-          aligns: nativeAligns, bold: bold)) return;
+          aligns: nativeAligns, bold: bold)) {
+        return;
+      }
 
       final image = await _rasterRow(
         cells: cells,
