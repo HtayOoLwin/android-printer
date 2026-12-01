@@ -9,6 +9,7 @@ import 'services/local_print_server.dart';
 import 'services/bluetooth_printer_service.dart';
 import 'services/erpnext_print_service.dart';
 import 'services/kitchen_ticket_builder.dart';
+import 'services/cashier_bill_ticket_builder.dart';
 import 'services/kitchen_counter_sync_store.dart';
 import 'services/pending_ack_store.dart';
 import 'services/printer_settings_store.dart';
@@ -49,6 +50,7 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
   final _wifiService = WifiPrinterService();
   final _bluetoothService = BluetoothPrinterService();
   final _ticketBuilder = KitchenTicketBuilder();
+  final _cashierTicketBuilder = CashierBillTicketBuilder();
   final _printerSettingsStore = PrinterSettingsStore();
   final _counterSyncStore = KitchenCounterSyncStore();
   final _serverSettingsStore = ServerSettingsStore();
@@ -745,8 +747,34 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
     _setStatus('${config.name}: Bluetooth connection successful.');
   }
 
+  // Exercise the same renderer as actual cashier bills, without creating
+  // or claiming any ERPNext print job. Include both ASCII and Myanmar rows.
+  static const _cashierTestHtml = '''
+<div class="receipt">
+  <div class="company-name">CASHIER TEST - NOT A BILL</div>
+  <div class="company-phone">Printer sample</div>
+  <table class="info-table"><tr><td>TEST-001</td><td>Table 07</td></tr></table>
+  <table class="item-table"><tbody>
+    <tr><td>1 Plate</td><td>Fried Rice</td><td>5,000</td></tr>
+    <tr><td>2 Glass</td><td>Tea</td><td>4,000</td></tr>
+    <tr><td>1 Bowl</td><td>ခေါက်ဆွဲ</td><td>3,000</td></tr>
+  </tbody></table>
+  <table class="summary-table">
+    <tr><td>Subtotal</td><td>12,000</td></tr>
+    <tr class="net-total-row"><td>Net Total</td><td>12,000</td></tr>
+  </table>
+  <div class="company-description">TEST PRINT ONLY</div>
+</div>
+''';
+
   Future<void> _printTestTicket(PrinterConfig config) async {
-    final bytes = await _ticketBuilder.build(
+    final bytes = config.name.trim().toLowerCase() == 'cashier'
+        ? await _cashierTicketBuilder.build(
+            paperWidth: config.paperWidth,
+            rasterMode: config.rasterMode,
+            htmlContent: _cashierTestHtml,
+          )
+        : await _ticketBuilder.build(
       paperWidth: config.paperWidth,
       rasterMode: config.rasterMode,
       tableNumber: 'Table 07',

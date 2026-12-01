@@ -20,7 +20,7 @@ import 'package:image/image.dart' as img;
 ///
 /// Summary font sizes:
 /// Subtotal / Tax / Service Charges = 24
-/// Net Total / Company Name = 27 (Bold)
+/// Net Total = 27 (Bold); Company Name = 20 (Bold)
 /// Order number / Table / Check In / Check Out / Item = 20
 class CashierBillTicketBuilder {
   Future<List<int>> build({
@@ -100,11 +100,11 @@ class CashierBillTicketBuilder {
         if (align == ui.TextAlign.center) return PosAlign.center;
         return PosAlign.left;
       }).toList();
-      // Preserve the designed header/summary sizes.
-      // Native font A has a fixed size; only use it for ordinary text rows.
-      if (fontSize <= 21 &&
-          raster.tryTextRow(cells, ratios, paperWidth: paperWidth,
-              aligns: nativeAligns, bold: bold)) {
+      // In hybrid mode prefer native text for every printable ASCII row.
+      // Keep emphasis through bold; Unicode or non-fitting rows retain
+      // their designed raster font sizes.
+      if (raster.tryTextRow(cells, ratios, paperWidth: paperWidth,
+          aligns: nativeAligns, bold: bold)) {
         return;
       }
 
@@ -193,7 +193,7 @@ class CashierBillTicketBuilder {
         [1],
         aligns: [ui.TextAlign.center],
         bold: true,
-        fontSize: 27,
+        fontSize: 20,
         bottomGap: 6,
       );
     }
