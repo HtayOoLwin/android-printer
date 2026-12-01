@@ -3,6 +3,38 @@ import 'package:image/image.dart' as img;
 import 'package:android_printer/services/packed_raster.dart';
 
 void main() {
+  test('stream preserves ink and replaces long blank runs with dot feeds', () {
+    final first = img.Image(width: 8, height: 6);
+    final second = img.Image(width: 8, height: 6);
+    img.fill(first, color: img.ColorRgb8(255, 255, 255));
+    img.fill(second, color: img.ColorRgb8(255, 255, 255));
+    first.setPixelRgb(0, 0, 0, 0, 0);
+    second.setPixelRgb(7, 5, 0, 0, 0);
+    final data = <int>[];
+    final stream = PackedRasterStream(8, data);
+    stream.add(first);
+    stream.add(second);
+    stream.finish();
+    expect(data, [
+      0x1d, 0x21, 0, 0x1b, 0x61, 0,
+      0x1d, 0x76, 0x30, 0, 1, 0, 1, 0, 0x80,
+      0x1b, 0x4a, 10,
+      0x1d, 0x76, 0x30, 0, 1, 0, 1, 0, 1,
+    ]);
+  });
+  test('stream fills blocks across multiple image rows', () {
+    final image = img.Image(width: 576, height: 40);
+    img.fill(image, color: img.ColorRgb8(0, 0, 0));
+    final data = <int>[];
+    final stream = PackedRasterStream(576, data);
+    stream.add(image);
+    stream.add(image);
+    stream.finish();
+    expect(data.sublist(6, 14), [0x1d, 0x76, 0x30, 0, 72, 0, 56, 0]);
+    final next = 14 + 72 * 56;
+    expect(data.sublist(next, next + 8), [0x1d, 0x76, 0x30, 0, 72, 0, 24, 0]);
+    expect(data.length, next + 8 + 72 * 24);
+  });
   test('packs pixels MSB first and pads non-byte width with white', () {
     final image = img.Image(width: 9, height: 1);
     img.fill(image, color: img.ColorRgb8(255, 255, 255));

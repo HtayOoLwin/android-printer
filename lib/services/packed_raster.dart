@@ -44,3 +44,85 @@ class PackedRaster {
     return out;
   }
 }
+
+/// Streams item rows across raster block boundaries without resampling.
+/// White-only runs use ESC J dot feeds instead of sending white raster pixels.
+/// The printed vertical distance is preserved on ESC/POS-compatible printers.
+class PackedRasterStream {
+  PackedRasterStream(this.width, this.output)
+      : stride = (width + 7) ~/ 8,
+        blockHeight = PackedRaster.blockHeightForWidth(width);
+
+  final int width;
+  final List<int> output;
+  final int stride;
+  final int blockHeight;
+  final List<int> _block = [];
+  int _blankRows = 0;
+  bool _started = false;
+  static const int minFeedRows = 8;
+
+  void add(img.Image image) {
+    if (image.width != width) {
+      throw ArgumentError('Raster row width changed');
+    }
+    if (!_started) {
+      output.addAll([0x1d, 0x21, 0, 0x1b, 0x61, 0]);
+      _started = true;
+    }
+    for (var y = 0; y < image.height; y++) {
+      final row = List<int>.filled(stride, 0);
+      var hasInk = false;
+      for (var x = 0; x < width; x++) {
+        if (image.getPixel(x, y).r < 128) {
+          row[x ~/ 8] |= 0x80 >> (x % 8);
+          hasInk = true;
+        }
+      }
+      if (!hasInk) {
+        _blankRows++;
+      } else {
+        _flushBlankRows();
+        _appendRow(row);
+      }
+    }
+  }
+
+  void _appendRow(List<int> row) {
+    _block.addAll(row);
+    if (_block.length >= stride * blockHeight) _flushBlock();
+  }
+
+  void _flushBlock() {
+    if (_block.isEmpty) return;
+    final height = _block.length ~/ stride;
+    output.addAll([
+      0x1d, 0x76, 0x30, 0,
+      stride & 0xff, (stride >> 8) & 0xff,
+      height & 0xff, (height >> 8) & 0xff,
+    ]);
+    output.addAll(_block);
+    _block.clear();
+  }
+
+  void _flushBlankRows() {
+    if (_blankRows >= minFeedRows) {
+      _flushBlock();
+      while (_blankRows > 0) {
+        final count = _blankRows > 255 ? 255 : _blankRows;
+        output.addAll([0x1b, 0x4a, count]);
+        _blankRows -= count;
+      }
+    } else {
+      while (_blankRows > 0) {
+        _appendRow(List<int>.filled(stride, 0));
+        _blankRows--;
+      }
+    }
+  }
+
+  void finish() {
+    _flushBlankRows();
+    _flushBlock();
+  }
+}
