@@ -141,6 +141,7 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
   bool _checkingPrinterStatus = false;
   Map<String, String> _printerStates = {};
   String _status = 'Ready';
+  String _lastPrintPerformance = '';
 
   @override
   void initState() {
@@ -178,6 +179,11 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
 
       final message = (event['message'] ?? '').toString();
       final pending = event['pending'];
+      final performance = event['performance'];
+      if (performance is String) {
+        setState(() => _lastPrintPerformance = performance);
+        return;
+      }
 
       setState(() {
         if (message.isNotEmpty) {
@@ -730,11 +736,11 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
   Future<void> _testConnectionFor(PrinterConfig config) async {
     if (config.connectionType == PrinterConnectionType.wifi) {
       _setStatus('Connecting to ${config.ip}:${config.port} ...');
-      await _wifiService.testConnection(
+      final connectMs = await _wifiService.testConnection(
         ip: config.ip,
         port: config.port,
       );
-      _setStatus('${config.name}: Wi-Fi connection successful.');
+      _setStatus('${config.name}: Wi-Fi connection successful. TCP connect: $connectMs ms');
       return;
     }
 
@@ -768,7 +774,9 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
 ''';
 
   Future<void> _printTestTicket(PrinterConfig config) async {
-    final bytes = config.name.trim().toLowerCase() == 'cashier'
+    final renderTimer = Stopwatch()..start();
+    final isCashier = config.name.trim().toLowerCase() == 'cashier';
+    final bytes = isCashier
         ? await _cashierTicketBuilder.build(
             paperWidth: config.paperWidth,
             rasterMode: config.rasterMode,
@@ -800,13 +808,18 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
       orderNote: 'Birthday Table',
     );
 
+    final renderMs = renderTimer.elapsedMilliseconds;
     if (config.connectionType == PrinterConnectionType.wifi) {
       _setStatus('Printing to ${config.name} ...');
-      await _wifiService.printBytes(
+      final metrics = await _wifiService.printBytes(
         ip: config.ip,
         port: config.port,
         bytes: bytes,
+        optimizeTcp: isCashier,
       );
+      if (mounted) {
+        setState(() => _lastPrintPerformance = '${config.name} test | ${metrics.describe(renderMs: renderMs)}');
+      }
       _setStatus('${config.name}: test ticket sent.');
       return;
     }
@@ -1142,6 +1155,12 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
             ),
             const SizedBox(height: 10),
             Text(_status, style: const TextStyle(fontSize: 12)),
+            if (_lastPrintPerformance.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              const Text('Last print diagnostics (socket timing, not paper completion)',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+              SelectableText(_lastPrintPerformance, style: const TextStyle(fontSize: 12)),
+            ],
           ],
         ),
       ),

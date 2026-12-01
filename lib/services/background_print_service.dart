@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:developer' as developer;
 import 'dart:ui';
 
 import 'package:flutter_background_service/flutter_background_service.dart';
@@ -238,17 +239,31 @@ Future<Future<void> Function()> _startWorker(ServiceInstance? service) async {
     if (job.renderMode != 'HTML') {
       throw StateError('Unsupported cashier bill mode: ${job.renderMode}');
     }
+    final renderTimer = Stopwatch()..start();
     final bytes = await billBuilder.build(
       htmlContent: job.htmlContent,
       paperWidth: printer.paperWidth,
       rasterMode: printer.rasterMode,
     );
+    final renderMs = renderTimer.elapsedMilliseconds;
     if (printer.connectionType == PrinterConnectionType.wifi) {
-      await wifiService.printBytes(
+      final metrics = await wifiService.printBytes(
         ip: printer.ip,
         port: printer.port,
         bytes: bytes,
+        optimizeTcp: true,
       );
+      final diagnostic = '${printer.name} | ${metrics.describe(renderMs: renderMs)}';
+      developer.log(diagnostic, name: 'PrinterPerformance');
+      // Diagnostics must never change the outcome of an already sent job.
+      try {
+        final event = <String, dynamic>{'performance': diagnostic};
+        if (service == null) {
+          _windowsEvents.add(event);
+        } else {
+          service.invoke('worker_status', event);
+        }
+      } catch (_) {}
     } else {
       if (printer.bluetoothMac.isEmpty) {
         throw StateError('Missing Bluetooth MAC for cashier printer.');
