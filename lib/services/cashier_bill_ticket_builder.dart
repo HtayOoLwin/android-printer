@@ -11,17 +11,15 @@ import 'package:html/parser.dart' as html_parser;
 import 'package:html/dom.dart' as dom;
 import 'package:image/image.dart' as img;
 
-/// Render the DMT cashier receipt as full-width raster rows.
+/// Render cashier receipts as uniform full-width raster rows.
 /// Supports Myanmar Unicode rendering.
 ///
 /// Print darkness improvements:
 /// 1. Stronger font weight.
 /// 2. Pure black/white image conversion.
 ///
-/// Summary font sizes:
-/// Subtotal / Tax / Service Charges = 24
-/// Net Total = 27 (Bold); Company Name = 20 (Bold)
-/// Order number / Table / Check In / Check Out / Item = 20
+/// All receipt text uses the same 20-dot logical font size.
+/// Emphasize headings and totals with weight, not size.
 class CashierBillTicketBuilder {
   Future<List<int>> build({
     required String htmlContent,
@@ -76,8 +74,14 @@ class CashierBillTicketBuilder {
 
     // Reset retained printer state at the start of every receipt.
     final bytes = <int>[0x1b, 0x40, 0x1d, 0x21, 0x00];
-    final raster = RasterBatch(generator, bytes, rasterMode,
-        batchHybridImages: true);
+    // Cashier receipts must not switch between the printer's native font
+    // and Unicode images. Use bounded raster batches for the Hybrid preset;
+    // retain explicit alternative modes for printer compatibility testing.
+    final effectiveMode = rasterMode == PrinterRasterMode.hybrid
+        ? PrinterRasterMode.fast
+        : rasterMode;
+    final raster = RasterBatch(generator, bytes, effectiveMode);
+    const receiptFontSize = 20.0;
     // Cashier receipts are rasterized, not rendered by a CSS engine.
     const itemRatios = <double>[0.20, 0.55, 0.25];
 
@@ -90,23 +94,9 @@ class CashierBillTicketBuilder {
       List<double> ratios, {
       List<ui.TextAlign>? aligns,
       bool bold = false,
-      double fontSize = 21,
       double bottomGap = 3,
       double minRowHeight = 0,
-      bool fitFirstCell = false,
     }) async {
-      final nativeAligns = aligns?.map((align) {
-        if (align == ui.TextAlign.right || align == ui.TextAlign.end) return PosAlign.right;
-        if (align == ui.TextAlign.center) return PosAlign.center;
-        return PosAlign.left;
-      }).toList();
-      // In hybrid mode prefer native text for every printable ASCII row.
-      // Keep emphasis through bold; Unicode or non-fitting rows retain
-      // their designed raster font sizes.
-      if (raster.tryTextRow(cells, ratios, paperWidth: paperWidth,
-          aligns: nativeAligns, bold: bold)) {
-        return;
-      }
 
       final image = await _rasterRow(
         cells: cells,
@@ -114,10 +104,9 @@ class CashierBillTicketBuilder {
         width: width,
         aligns: aligns,
         bold: bold,
-        fontSize: fontSize,
+        fontSize: receiptFontSize,
         bottomGap: bottomGap,
         minRowHeight: minRowHeight,
-        fitFirstCell: fitFirstCell,
       );
 
       raster.add(image);
@@ -128,12 +117,6 @@ class CashierBillTicketBuilder {
     // ========================================================
 
     Future<void> addRule() async {
-      if (rasterMode == PrinterRasterMode.hybrid) {
-        raster.flush();
-        bytes.addAll([0x1d, 0x21, 0x00]);
-        bytes.addAll(generator.hr(ch: '-'));
-        return;
-      }
       final picture = ui.PictureRecorder();
 
       final canvas = ui.Canvas(picture);
@@ -173,7 +156,6 @@ class CashierBillTicketBuilder {
         [1],
         aligns: [ui.TextAlign.center],
         bold: true,
-        fontSize: 30,
         bottomGap: 7,
       );
       await addRule();
@@ -193,7 +175,6 @@ class CashierBillTicketBuilder {
         [1],
         aligns: [ui.TextAlign.center],
         bold: true,
-        fontSize: 20,
         bottomGap: 6,
       );
     }
@@ -210,7 +191,6 @@ class CashierBillTicketBuilder {
         [companyPhone],
         [1],
         aligns: [ui.TextAlign.center],
-        fontSize: 20,
         bottomGap: 2,
       );
     }
@@ -235,7 +215,6 @@ class CashierBillTicketBuilder {
           [1],
           aligns: [ui.TextAlign.center],
           bold: true,
-          fontSize: 20,
         );
         continue;
       }
@@ -265,7 +244,6 @@ class CashierBillTicketBuilder {
             [leftText, checkText],
             [leftRatio, 1 - leftRatio],
             aligns: [ui.TextAlign.left, ui.TextAlign.right],
-            fontSize: 20,
             bottomGap: 3,
           );
         } else {
@@ -276,7 +254,6 @@ class CashierBillTicketBuilder {
             [0.50, 0.50],
             aligns: [ui.TextAlign.left, ui.TextAlign.right],
             bold: true,
-            fontSize: 20,
             bottomGap: 0,
           );
           if (checkDate.isNotEmpty) {
@@ -284,7 +261,6 @@ class CashierBillTicketBuilder {
               ['', checkDate],
               [0.50, 0.50],
               aligns: [ui.TextAlign.left, ui.TextAlign.right],
-              fontSize: 20,
               bottomGap: 3,
             );
           }
@@ -295,7 +271,6 @@ class CashierBillTicketBuilder {
           [leftText, cells.skip(1).map(_text).join('  ')],
           [0.60, 0.40],
           aligns: [ui.TextAlign.left, ui.TextAlign.right],
-          fontSize: 20,
         );
       }
     }
@@ -315,7 +290,6 @@ class CashierBillTicketBuilder {
         ui.TextAlign.right,
       ],
       bold: true,
-      fontSize: 21,
     );
 
     await addRule();
@@ -343,11 +317,9 @@ class CashierBillTicketBuilder {
           ui.TextAlign.left,
           ui.TextAlign.right,
         ],
-        fontSize: 20,
-        bottomGap: 7,
-        // Uniform single-line spacing; wrapped rows can grow.
-        minRowHeight: 48,
-        fitFirstCell: true,
+        bottomGap: 3,
+        // Keep a compact common row height; wrap instead of shrinking text.
+        minRowHeight: 32,
       );
     }
 
@@ -364,7 +336,6 @@ class CashierBillTicketBuilder {
       if (cells.isEmpty) continue;
 
       final isNetTotal = tr.classes.contains('net-total-row');
-      final summaryFontSize = isNetTotal ? 27.0 : 24.0;
       final summaryText = cells.map(_text).join(' ').toLowerCase();
       final isChargeRow = summaryText.contains('commercial tax') ||
           summaryText.contains('service charge');
@@ -388,7 +359,6 @@ class CashierBillTicketBuilder {
             ui.TextAlign.right,
           ],
           bold: isNetTotal,
-          fontSize: summaryFontSize,
         );
       } else if (cells.length == 2) {
         await addRow(
@@ -402,7 +372,6 @@ class CashierBillTicketBuilder {
             ui.TextAlign.right,
           ],
           bold: isNetTotal,
-          fontSize: summaryFontSize,
         );
       }
     }
@@ -415,7 +384,6 @@ class CashierBillTicketBuilder {
         [companyDescription],
         [1],
         aligns: [ui.TextAlign.center],
-        fontSize: 20,
         bottomGap: 4,
       );
     }
@@ -472,7 +440,6 @@ class CashierBillTicketBuilder {
     required double fontSize,
     required double bottomGap,
     required double minRowHeight,
-    required bool fitFirstCell,
   }) async {
     const horizontalPadding = 4.0;
 
@@ -488,14 +455,6 @@ class CashierBillTicketBuilder {
 
       columnWidths.add(columnWidth);
 
-      final textWidth = columnWidth > 4 ? columnWidth - 4 : columnWidth;
-      var cellFontSize = fontSize;
-      if (fitFirstCell && i == 0) {
-        final measuredWidth = _measureTextWidth(cells[i], fontSize);
-        if (measuredWidth > textWidth && measuredWidth > 0) {
-          cellFontSize = fontSize * textWidth / measuredWidth * 0.98;
-        }
-      }
 
       final paragraph = (
         ui.ParagraphBuilder(
@@ -507,7 +466,7 @@ class CashierBillTicketBuilder {
         )
           ..pushStyle(
             ui.TextStyle(
-              fontSize: cellFontSize,
+              fontSize: fontSize,
               color: const ui.Color(0xFF000000),
 
               // Increase font weight without
@@ -599,7 +558,7 @@ class CashierBillTicketBuilder {
     );
 
     // Higher values make more gray pixels black.
-    const int blackThreshold = 180;
+    const int blackThreshold = 205;
 
     for (final pixel in decoded) {
       final r = pixel.r.toInt();
