@@ -74,8 +74,10 @@ class CashierBillTicketBuilder {
 
     final width = paperWidth == 58 ? 384 : 576;
 
-    final bytes = <int>[];
-    final raster = RasterBatch(generator, bytes, rasterMode);
+    // Reset retained printer state at the start of every receipt.
+    final bytes = <int>[0x1b, 0x40, 0x1d, 0x21, 0x00];
+    final raster = RasterBatch(generator, bytes, rasterMode,
+        batchHybridImages: true);
     // Cashier receipts are rasterized, not rendered by a CSS engine.
     const itemRatios = <double>[0.20, 0.55, 0.25];
 
@@ -98,8 +100,11 @@ class CashierBillTicketBuilder {
         if (align == ui.TextAlign.center) return PosAlign.center;
         return PosAlign.left;
       }).toList();
-      if (raster.tryTextRow(cells, ratios, paperWidth: paperWidth,
-          aligns: nativeAligns, bold: bold)) {
+      // Preserve the designed header/summary sizes.
+      // Native font A has a fixed size; only use it for ordinary text rows.
+      if (fontSize <= 21 &&
+          raster.tryTextRow(cells, ratios, paperWidth: paperWidth,
+              aligns: nativeAligns, bold: bold)) {
         return;
       }
 
@@ -125,6 +130,7 @@ class CashierBillTicketBuilder {
     Future<void> addRule() async {
       if (rasterMode == PrinterRasterMode.hybrid) {
         raster.flush();
+        bytes.addAll([0x1d, 0x21, 0x00]);
         bytes.addAll(generator.hr(ch: '-'));
         return;
       }
@@ -575,25 +581,22 @@ class CashierBillTicketBuilder {
   // ==========================================================
 
   Future<img.Image> _convert(ui.Image bitmap) async {
-    final png = await bitmap.toByteData(
-      format: ui.ImageByteFormat.png,
-    );
-
-    if (png == null) {
-      throw StateError(
-        'Unable to rasterize cashier receipt.',
-      );
+    final pixelWidth = bitmap.width;
+    final pixelHeight = bitmap.height;
+    final rgba = await bitmap.toByteData(format: ui.ImageByteFormat.rawRgba);
+    bitmap.dispose();
+    if (rgba == null) {
+      throw StateError('Unable to rasterize cashier receipt.');
     }
-
-    final decoded = img.decodePng(
-      png.buffer.asUint8List(),
+    // Avoid PNG compression and decompression for every row.
+    final decoded = img.Image.fromBytes(
+      width: pixelWidth,
+      height: pixelHeight,
+      bytes: rgba.buffer,
+      bytesOffset: rgba.offsetInBytes,
+      order: img.ChannelOrder.rgba,
+      numChannels: 4,
     );
-
-    if (decoded == null) {
-      throw StateError(
-        'Unable to decode cashier receipt.',
-      );
-    }
 
     // Higher values make more gray pixels black.
     const int blackThreshold = 180;

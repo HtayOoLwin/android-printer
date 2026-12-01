@@ -6,11 +6,13 @@ import '../models/printer_config.dart';
 /// Groups adjacent full-width rows without changing their pixel dimensions.
 /// Bound the batch size for printers with small raster buffers.
 class RasterBatch {
-  RasterBatch(this.generator, this.bytes, this.mode);
+  RasterBatch(this.generator, this.bytes, this.mode,
+      {this.batchHybridImages = false});
 
   final Generator generator;
   final List<int> bytes;
   final PrinterRasterMode mode;
+  final bool batchHybridImages;
   static const maxHeight = 256;
   final List<img.Image> _rows = [];
   int _height = 0;
@@ -29,6 +31,10 @@ class RasterBatch {
         columns: paperWidth == 58 ? 32 : 48, aligns: aligns);
     if (line == null) return false;
     flush();
+    if (batchHybridImages) {
+      // GS ! 0: clear any retained double-width/height state.
+      bytes.addAll([0x1d, 0x21, 0x00]);
+    }
     bytes.addAll(generator.text(line,
         styles: PosStyles(align: PosAlign.left, bold: bold, fontType: PosFontType.fontA)));
     return true;
@@ -68,7 +74,8 @@ class RasterBatch {
       bytes.addAll(generator.imageRaster(image, align: align));
       return;
     }
-    if (mode == PrinterRasterMode.bitImage || mode == PrinterRasterMode.hybrid) {
+    if (mode == PrinterRasterMode.bitImage ||
+        (mode == PrinterRasterMode.hybrid && !batchHybridImages)) {
       bytes.addAll(generator.image(image, align: align));
       return;
     }
@@ -83,17 +90,29 @@ class RasterBatch {
       flush();
     }
     if (image.height > maxHeight) {
-      bytes.addAll(generator.imageRaster(image, align: align));
+      if (mode == PrinterRasterMode.hybrid && batchHybridImages) {
+        bytes.addAll(generator.image(image, align: align));
+      } else {
+        bytes.addAll(generator.imageRaster(image, align: align));
+      }
       return;
     }
     _rows.add(image);
     _height += image.height;
   }
 
+  void _emitBatch(img.Image image) {
+    if (mode == PrinterRasterMode.hybrid && batchHybridImages) {
+      bytes.addAll(generator.image(image, align: PosAlign.left));
+    } else {
+      bytes.addAll(generator.imageRaster(image, align: PosAlign.left));
+    }
+  }
+
   void flush() {
     if (_rows.isEmpty) return;
     if (_rows.length == 1) {
-      bytes.addAll(generator.imageRaster(_rows.first, align: PosAlign.left));
+      _emitBatch(_rows.first);
     } else {
       final combined = img.Image(width: _rows.first.width, height: _height);
       var y = 0;
@@ -101,7 +120,7 @@ class RasterBatch {
         img.compositeImage(combined, row, dstX: 0, dstY: y);
         y += row.height;
       }
-      bytes.addAll(generator.imageRaster(combined, align: PosAlign.left));
+      _emitBatch(combined);
     }
     _rows.clear();
     _height = 0;
