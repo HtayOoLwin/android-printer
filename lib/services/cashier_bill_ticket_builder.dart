@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import '../models/printer_config.dart';
 import 'raster_batch.dart';
+import 'packed_raster.dart';
 
 import 'package:esc_pos_utils_plus/esc_pos_utils_plus.dart';
 import 'package:html/parser.dart' as html_parser;
@@ -75,8 +76,8 @@ class CashierBillTicketBuilder {
 
     // Reset retained printer state at the start of every receipt.
     final bytes = <int>[0x1b, 0x40, 0x1d, 0x21, 0x00];
-    // Restore the original fast native/ESC* hybrid path. Keep Fast mode
-    // available separately when exact raster font sizes are required.
+    // Keep native ASCII in Hybrid mode; send only fallback rows as
+    // packed GS v 0 images rather than ESC * 24-dot strips.
     final raster = RasterBatch(generator, bytes, rasterMode);
     const receiptFontSize = 22.0;
     const itemNameFontSize = 20.0;
@@ -119,7 +120,12 @@ class CashierBillTicketBuilder {
         minRowHeight: minRowHeight,
       );
 
-      raster.add(image);
+      if (rasterMode == PrinterRasterMode.hybrid) {
+        raster.flush();
+        bytes.addAll(PackedRaster.encode(image));
+      } else {
+        raster.add(image);
+      }
     }
 
     // ========================================================
