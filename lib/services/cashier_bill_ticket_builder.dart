@@ -81,6 +81,22 @@ class CashierBillTicketBuilder {
     final raster = RasterBatch(generator, bytes, rasterMode);
     const receiptFontSize = 22.0;
     const itemNameFontSize = 20.0;
+    final itemImages = <img.Image>[];
+    var itemImageHeight = 0;
+
+    void flushItemImages() {
+      if (itemImages.isEmpty) return;
+      final combined = img.Image(width: width, height: itemImageHeight);
+      img.fill(combined, color: img.ColorRgb8(255, 255, 255));
+      var y = 0;
+      for (final image in itemImages) {
+        img.compositeImage(combined, image, dstY: y);
+        y += image.height;
+      }
+      bytes.addAll(PackedRaster.encode(combined));
+      itemImages.clear();
+      itemImageHeight = 0;
+    }
     // Cashier receipts are rasterized, not rendered by a CSS engine.
     const itemRatios = <double>[0.20, 0.55, 0.25];
 
@@ -96,6 +112,7 @@ class CashierBillTicketBuilder {
       double bottomGap = 3,
       double minRowHeight = 0,
       List<double>? cellFontSizes,
+      bool itemDetail = false,
     }) async {
       final nativeAligns = aligns?.map((align) {
         if (align == ui.TextAlign.right || align == ui.TextAlign.end) {
@@ -104,7 +121,7 @@ class CashierBillTicketBuilder {
         if (align == ui.TextAlign.center) return PosAlign.center;
         return PosAlign.left;
       }).toList();
-      if (raster.tryTextRow(cells, ratios, paperWidth: paperWidth,
+      if (!itemDetail && raster.tryTextRow(cells, ratios, paperWidth: paperWidth,
           aligns: nativeAligns, bold: bold)) {
         return;
       }
@@ -122,7 +139,19 @@ class CashierBillTicketBuilder {
 
       if (rasterMode == PrinterRasterMode.hybrid) {
         raster.flush();
-        bytes.addAll(PackedRaster.encode(image));
+        if (itemDetail) {
+          if (itemImageHeight + image.height > PackedRaster.maxBlockHeight) {
+            flushItemImages();
+          }
+          if (image.height > PackedRaster.maxBlockHeight) {
+            bytes.addAll(PackedRaster.encode(image));
+          } else {
+            itemImages.add(image);
+            itemImageHeight += image.height;
+          }
+        } else {
+          bytes.addAll(PackedRaster.encode(image));
+        }
       } else {
         raster.add(image);
       }
@@ -339,13 +368,16 @@ class CashierBillTicketBuilder {
           ui.TextAlign.left,
           ui.TextAlign.right,
         ],
-        bottomGap: 3,
-        // Keep a compact common row height; wrap instead of shrinking text.
-        minRowHeight: 32,
+        bottomGap: 1,
+        // All item rows use the same renderer, regardless of language.
+        // Compact spacing reduces paper feed and raster data.
+        minRowHeight: 28,
+        itemDetail: true,
         cellFontSizes: const [receiptFontSize, itemNameFontSize, receiptFontSize],
       );
     }
 
+    flushItemImages();
     await addRule();
 
     // ========================================================
