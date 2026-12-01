@@ -81,6 +81,7 @@ class CashierBillTicketBuilder {
     final raster = RasterBatch(generator, bytes, rasterMode);
     const receiptFontSize = 22.0;
     const itemNameFontSize = 20.0;
+    final itemBlockHeight = PackedRaster.blockHeightForWidth(width);
     final itemImages = <img.Image>[];
     var itemImageHeight = 0;
 
@@ -135,15 +136,16 @@ class CashierBillTicketBuilder {
         cellFontSizes: cellFontSizes,
         bottomGap: bottomGap,
         minRowHeight: minRowHeight,
+        consistentItemFont: itemDetail,
       );
 
       if (rasterMode == PrinterRasterMode.hybrid) {
         raster.flush();
         if (itemDetail) {
-          if (itemImageHeight + image.height > PackedRaster.maxBlockHeight) {
+          if (itemImageHeight + image.height > itemBlockHeight) {
             flushItemImages();
           }
-          if (image.height > PackedRaster.maxBlockHeight) {
+          if (image.height > itemBlockHeight) {
             bytes.addAll(PackedRaster.encode(image));
           } else {
             itemImages.add(image);
@@ -496,6 +498,7 @@ class CashierBillTicketBuilder {
     List<double>? cellFontSizes,
     required double bottomGap,
     required double minRowHeight,
+    required bool consistentItemFont,
   }) async {
     const horizontalPadding = 4.0;
 
@@ -505,6 +508,8 @@ class CashierBillTicketBuilder {
     final columnWidths = <double>[];
 
     var totalHeight = 0.0;
+    var commonBaseline = 0.0;
+    var maxBelowBaseline = 0.0;
 
     for (var i = 0; i < cells.length; i++) {
       final columnWidth = usableWidth * ratios[i];
@@ -523,6 +528,12 @@ class CashierBillTicketBuilder {
           ..pushStyle(
             ui.TextStyle(
               fontSize: cellFontSizes?[i] ?? fontSize,
+              // Use the same explicit Latin family and Myanmar fallbacks
+              // on every item row, including mixed-language names.
+              fontFamily: consistentItemFont ? 'Arial' : null,
+              fontFamilyFallback: consistentItemFont
+                  ? const ['Myanmar Text', 'Noto Sans Myanmar', 'Noto Sans']
+                  : null,
               color: const ui.Color(0xFF000000),
 
               // Increase font weight without
@@ -544,15 +555,22 @@ class CashierBillTicketBuilder {
       );
 
       paragraphs.add(paragraph);
+      if (consistentItemFont) {
+        final baseline = paragraph.alphabeticBaseline;
+        if (baseline > commonBaseline) commonBaseline = baseline;
+        final below = paragraph.height - baseline;
+        if (below > maxBelowBaseline) maxBelowBaseline = below;
+      }
 
       if (paragraph.height > totalHeight) {
         totalHeight = paragraph.height;
       }
     }
 
-    final rawHeight = (
-      totalHeight + bottomGap + 8
-    ).ceil();
+    if (consistentItemFont) {
+      totalHeight = commonBaseline + maxBelowBaseline;
+    }
+    final rawHeight = (totalHeight + bottomGap + 8).ceil();
 
     // Avoid uneven spacing caused by mixed Myanmar/Latin font metrics.
     // Keep wrapped text fully visible rather than clipping it.
@@ -560,9 +578,8 @@ class CashierBillTicketBuilder {
         ? minRowHeight.ceil()
         : rawHeight;
 
-    final int height = balancedHeight < 20
-        ? 20
-        : (balancedHeight > 3000 ? 3000 : balancedHeight);
+    // Never silently clip a long wrapped item name.
+    final int height = balancedHeight < 20 ? 20 : balancedHeight;
 
     final recorder = ui.PictureRecorder();
 
@@ -578,7 +595,9 @@ class CashierBillTicketBuilder {
     for (var i = 0; i < paragraphs.length; i++) {
       canvas.drawParagraph(
         paragraphs[i],
-        ui.Offset(x, 4),
+        ui.Offset(x, consistentItemFont
+            ? 4 + commonBaseline - paragraphs[i].alphabeticBaseline
+            : 4),
       );
 
       x += columnWidths[i];
