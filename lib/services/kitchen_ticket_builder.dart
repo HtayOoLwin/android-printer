@@ -1,6 +1,9 @@
 
 import 'dart:ui' as ui;
 
+import '../models/printer_config.dart';
+import 'raster_batch.dart';
+
 import 'package:esc_pos_utils_plus/esc_pos_utils_plus.dart';
 import 'package:flutter/material.dart' show FontWeight;
 import 'package:image/image.dart' as img;
@@ -47,6 +50,7 @@ class KitchenTicketBuilder {
 
   Future<List<int>> build({
     required int paperWidth,
+    PrinterRasterMode rasterMode = PrinterRasterMode.standard,
     required String tableNumber,
     required List<KitchenTicketItem> items,
     String salesOrder = '',
@@ -62,6 +66,7 @@ class KitchenTicketBuilder {
     final generator = Generator(paperSize, profile);
 
     final bytes = <int>[];
+    final raster = RasterBatch(generator, bytes, rasterMode);
 
     // Keep line spacing consistent.
     bytes.addAll([0x1B, 0x33, 18]);
@@ -70,8 +75,7 @@ class KitchenTicketBuilder {
     // Keep old payloads printable while the ERPNext API is being updated.
     if (salesOrder.trim().isNotEmpty || waiterName.trim().isNotEmpty) {
       await _appendHeaderRow(
-        bytes: bytes,
-        generator: generator,
+        raster: raster,
         left: salesOrder.trim(),
         right: waiterName.trim(),
         paperWidth: paperWidth,
@@ -79,12 +83,13 @@ class KitchenTicketBuilder {
     }
 
     await _appendHeaderRow(
-      bytes: bytes,
-      generator: generator,
+      raster: raster,
       left: tableNumber.trim().toUpperCase(),
       right: _formatOrderDateTime(orderDateTime),
       paperWidth: paperWidth,
     );
+
+    raster.flush();
 
     bytes.addAll(generator.hr(ch: '-'));
 
@@ -94,8 +99,7 @@ class KitchenTicketBuilder {
 
     for (final item in items) {
       await _appendText(
-        bytes: bytes,
-        generator: generator,
+        raster: raster,
         text: item.printLine,
         paperWidth: paperWidth,
         bold: true,
@@ -107,8 +111,7 @@ class KitchenTicketBuilder {
 
       if (note.isNotEmpty) {
         await _appendText(
-          bytes: bytes,
-          generator: generator,
+          raster: raster,
           text: '  $note',
           paperWidth: paperWidth,
           bold: false,
@@ -124,17 +127,19 @@ class KitchenTicketBuilder {
     final cleanOrderNote = orderNote.trim();
 
     if (cleanOrderNote.isNotEmpty) {
+      raster.flush();
       bytes.addAll(generator.hr(ch: '-'));
 
       await _appendText(
-        bytes: bytes,
-        generator: generator,
+        raster: raster,
         text: 'Order Note: $cleanOrderNote',
         paperWidth: paperWidth,
         bold: false,
         fontSize: noteFontSize,
       );
     }
+
+    raster.flush();
 
     bytes.addAll(generator.hr(ch: '-'));
     bytes.addAll(generator.feed(1));
@@ -149,8 +154,7 @@ class KitchenTicketBuilder {
 
   // Render both columns in ONE raster row to keep left/right alignment.
   Future<void> _appendHeaderRow({
-    required List<int> bytes,
-    required Generator generator,
+    required RasterBatch raster,
     required String left,
     required String right,
     required int paperWidth,
@@ -192,7 +196,7 @@ class KitchenTicketBuilder {
     if (decoded == null) {
       throw StateError('Unable to decode kitchen ticket header.');
     }
-    bytes.addAll(generator.imageRaster(decoded, align: PosAlign.left));
+    raster.add(decoded);
   }
 
   ui.Paragraph _headerParagraph(
@@ -249,8 +253,7 @@ class KitchenTicketBuilder {
   // ==========================================================
 
   Future<void> _appendText({
-    required List<int> bytes,
-    required Generator generator,
+    required RasterBatch raster,
     required String text,
     required int paperWidth,
     required bool bold,
@@ -263,12 +266,7 @@ class KitchenTicketBuilder {
       fontSize: fontSize,
     );
 
-    bytes.addAll(
-      generator.imageRaster(
-        image,
-        align: PosAlign.left,
-      ),
-    );
+    raster.add(image);
   }
 
   // ==========================================================

@@ -118,6 +118,7 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
 
   PrinterConnectionType _connectionType = PrinterConnectionType.wifi;
   int _paperWidth = 80;
+  PrinterRasterMode _rasterMode = PrinterRasterMode.standard;
   List<BluetoothPrinterDevice> _bluetoothDevices = const [];
   BluetoothPrinterDevice? _selectedBluetoothDevice;
   List<PrinterConfig> _savedPrinters = const [];
@@ -416,6 +417,7 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
   ) async {
     final bytes = await _ticketBuilder.build(
       paperWidth: printer.paperWidth,
+      rasterMode: printer.rasterMode,
       tableNumber: job.tableNumber,
       salesOrder: job.salesOrder,
       waiterName: job.waiterName,
@@ -590,6 +592,7 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
         name: name,
         connectionType: _connectionType,
         paperWidth: _paperWidth,
+        rasterMode: _rasterMode,
         ip: ip,
         port: port,
       );
@@ -618,6 +621,7 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
     // Keep the current Port value for the next printer.
     _connectionType = PrinterConnectionType.wifi;
     _paperWidth = 80;
+    _rasterMode = PrinterRasterMode.standard;
     _selectedBluetoothDevice = null;
   }
 
@@ -669,6 +673,7 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
       _nameController.text = printer.name;
       _connectionType = printer.connectionType;
       _paperWidth = printer.paperWidth;
+      _rasterMode = printer.rasterMode;
       _ipController.text = printer.ip;
       _portController.text = printer.port.toString();
 
@@ -743,6 +748,7 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
   Future<void> _printTestTicket(PrinterConfig config) async {
     final bytes = await _ticketBuilder.build(
       paperWidth: config.paperWidth,
+      rasterMode: config.rasterMode,
       tableNumber: 'Table 07',
       items: const [
         KitchenTicketItem(
@@ -1382,6 +1388,21 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
                     },
             ),
             const SizedBox(height: 12),
+            if (_connectionType == PrinterConnectionType.wifi) ...[
+              DropdownButtonFormField<PrinterRasterMode>(
+                initialValue: _rasterMode,
+                decoration: const InputDecoration(labelText: 'Print Mode'),
+                items: const [
+                  DropdownMenuItem(value: PrinterRasterMode.standard, child: Text('Standard Raster')),
+                  DropdownMenuItem(value: PrinterRasterMode.fast, child: Text('Fast Raster')),
+                  DropdownMenuItem(value: PrinterRasterMode.compatibility, child: Text('Compatibility (GS ( L)')),
+                ],
+                onChanged: _busy ? null : (mode) {
+                  if (mode != null) setState(() => _rasterMode = mode);
+                },
+              ),
+              const SizedBox(height: 12),
+            ],
             FilledButton.icon(
               onPressed: _busy ? null : _savePrinter,
               icon: const Icon(Icons.save),

@@ -3,6 +3,9 @@
 
 import 'dart:ui' as ui;
 
+import '../models/printer_config.dart';
+import 'raster_batch.dart';
+
 import 'package:esc_pos_utils_plus/esc_pos_utils_plus.dart';
 import 'package:html/parser.dart' as html_parser;
 import 'package:html/dom.dart' as dom;
@@ -23,6 +26,7 @@ class CashierBillTicketBuilder {
   Future<List<int>> build({
     required String htmlContent,
     required int paperWidth,
+    PrinterRasterMode rasterMode = PrinterRasterMode.standard,
   }) async {
     if (htmlContent.trim().isEmpty) {
       throw StateError('Cashier bill HTML is empty.');
@@ -71,6 +75,7 @@ class CashierBillTicketBuilder {
     final width = paperWidth == 58 ? 384 : 576;
 
     final bytes = <int>[];
+    final raster = RasterBatch(generator, bytes, rasterMode);
     // Cashier receipts are rasterized, not rendered by a CSS engine.
     const itemRatios = <double>[0.20, 0.55, 0.25];
 
@@ -100,12 +105,7 @@ class CashierBillTicketBuilder {
         fitFirstCell: fitFirstCell,
       );
 
-      bytes.addAll(
-        generator.imageRaster(
-          image,
-          align: PosAlign.left,
-        ),
-      );
+      raster.add(image);
     }
 
     // ========================================================
@@ -138,11 +138,7 @@ class CashierBillTicketBuilder {
           .endRecording()
           .toImage(width, 16);
 
-      bytes.addAll(
-        generator.imageRaster(
-          await _convert(bitmap),
-        ),
-      );
+      raster.add(await _convert(bitmap), align: PosAlign.center);
     }
 
     // ========================================================
@@ -407,6 +403,7 @@ class CashierBillTicketBuilder {
     // Feed and Cut
     // ========================================================
 
+    raster.flush();
     bytes.addAll(generator.feed(2));
     bytes.addAll(generator.cut());
 

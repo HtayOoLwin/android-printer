@@ -1,10 +1,13 @@
 enum PrinterConnectionType { wifi, bluetooth }
 
+enum PrinterRasterMode { standard, fast, compatibility }
+
 class PrinterConfig {
   const PrinterConfig({
     required this.name,
     required this.connectionType,
     required this.paperWidth,
+    this.rasterMode = PrinterRasterMode.standard,
     this.ip = '',
     this.port = 9100,
     this.bluetoothName = '',
@@ -14,6 +17,7 @@ class PrinterConfig {
   final String name;
   final PrinterConnectionType connectionType;
   final int paperWidth;
+  final PrinterRasterMode rasterMode;
   final String ip;
   final int port;
   final String bluetoothName;
@@ -23,6 +27,7 @@ class PrinterConfig {
     String? name,
     PrinterConnectionType? connectionType,
     int? paperWidth,
+    PrinterRasterMode? rasterMode,
     String? ip,
     int? port,
     String? bluetoothName,
@@ -32,6 +37,7 @@ class PrinterConfig {
       name: name ?? this.name,
       connectionType: connectionType ?? this.connectionType,
       paperWidth: paperWidth ?? this.paperWidth,
+      rasterMode: rasterMode ?? this.rasterMode,
       ip: ip ?? this.ip,
       port: port ?? this.port,
       bluetoothName: bluetoothName ?? this.bluetoothName,
@@ -43,6 +49,7 @@ class PrinterConfig {
         'name': name,
         'connection_type': connectionType.name,
         'paper_width': paperWidth,
+        'raster_mode': rasterMode.name,
         'ip': ip,
         'port': port,
         'bluetooth_name': bluetoothName,
@@ -56,6 +63,10 @@ class PrinterConfig {
           ? PrinterConnectionType.bluetooth
           : PrinterConnectionType.wifi,
       paperWidth: (json['paper_width'] as num?)?.toInt() ?? 80,
+      rasterMode: PrinterRasterMode.values.firstWhere(
+        (mode) => mode.name == json['raster_mode'],
+        orElse: () => PrinterRasterMode.standard,
+      ),
       ip: (json['ip'] ?? '').toString(),
       port: (json['port'] as num?)?.toInt() ?? 9100,
       bluetoothName: (json['bluetooth_name'] ?? '').toString(),

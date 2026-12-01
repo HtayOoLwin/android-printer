@@ -190,6 +190,7 @@ Future<Future<void> Function()> _startWorker(ServiceInstance? service) async {
   ) async {
     final bytes = await ticketBuilder.build(
       paperWidth: printer.paperWidth,
+      rasterMode: printer.rasterMode,
       tableNumber: job.tableNumber,
       salesOrder: job.salesOrder,
       waiterName: job.waiterName,
@@ -240,6 +241,7 @@ Future<Future<void> Function()> _startWorker(ServiceInstance? service) async {
     final bytes = await billBuilder.build(
       htmlContent: job.htmlContent,
       paperWidth: printer.paperWidth,
+      rasterMode: printer.rasterMode,
     );
     if (printer.connectionType == PrinterConnectionType.wifi) {
       await wifiService.printBytes(
