@@ -241,6 +241,11 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
       });
 
       _setStatus(silent ? 'Auto login successful.' : 'ERPNext login successful.');
+      if (_rememberMe) {
+        await _setAutoPrint(true);
+      } else {
+        _setStatus('Login successful. Enable Remember Me for background Auto Print.');
+      }
       await _refreshKitchenCounters(restore: true);
       await _checkPrinterStatuses();
       await _refreshPendingCount();
@@ -304,6 +309,10 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
   }
 
   Future<void> _printPendingJobs() async {
+    if (await isPrinterBackgroundRunning()) {
+      _setStatus('Auto Print is running. Pending jobs are handled by the worker.');
+      return;
+    }
     final service = _erpNextService;
     if (service == null || !service.isLoggedIn) {
       throw Exception('Login to ERPNext first.');
@@ -461,6 +470,10 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
       return;
     }
 
+    if (!_rememberMe) {
+      _setStatus('Enable Remember Me and log in again to start Auto Print.');
+      return;
+    }
     try {
       await startPrinterBackgroundService();
 
@@ -1034,7 +1047,7 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
                       )),
                       const SizedBox(width: 8),
                       Expanded(child: FilledButton.icon(
-                        onPressed: _busy ? null :
+                        onPressed: _busy || _autoPrint ? null :
                           () => _runAction(_printPendingJobs),
                         icon: const Icon(Icons.print),
                         label: const Text('Print Pending'),
