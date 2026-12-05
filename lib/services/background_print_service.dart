@@ -77,6 +77,11 @@ void printerBackgroundOnStart(ServiceInstance service) async {
   ErpNextPrintService? erpNextService;
   bool processing = false;
   Timer? timer;
+  CashierBillJob? waitingCashierJob;
+  final uncertainKitchenJobs = <String>{};
+  String? cashierAckName;
+  String? cashierAckStatus;
+  String cashierAckError = '';
 
   Future<void> emitStatus(
     String message, {
@@ -223,25 +228,34 @@ void printerBackgroundOnStart(ServiceInstance service) async {
     // Only claim bills when an explicitly saved Cashier printer exists.
     final cashier = findPrinter(printers, 'Cashier');
     if (cashier == null) return;
-    final job = await client.claimCashierBill([cashier.name]);
+    if (cashierAckName != null) {
+      await client.reportCashierBillResult(jobName: cashierAckName!, status: cashierAckStatus!, errorMessage: cashierAckError);
+      cashierAckName = null;
+      cashierAckStatus = null;
+      cashierAckError = '';
+    }
+    final job = waitingCashierJob ?? await client.claimCashierBill([cashier.name]);
     if (job == null) return;
+    waitingCashierJob = job;
     try {
       await emitStatus('Printing cashier bill ${job.name}');
       await printCashierBill(job, cashier);
+    } on PrinterConnectionException {
+      // No bytes were sent. Retain the claimed job for the next cycle.
+      rethrow;
     } catch (error) {
-      await client.reportCashierBillResult(
-        jobName: job.name,
-        status: 'Failed',
-        errorMessage: error.toString(),
-      );
+      waitingCashierJob = null;
+      cashierAckName = job.name;
+      cashierAckStatus = 'Failed';
+      cashierAckError = error.toString();
       rethrow;
     }
-    // Never send a failure report if printing succeeded but ACK failed:
-    // the physical paper may have printed. Server timeout needs manual review.
-    await client.reportCashierBillResult(
-      jobName: job.name,
-      status: 'Printed',
-    );
+    waitingCashierJob = null;
+    cashierAckName = job.name;
+    cashierAckStatus = 'Printed';
+    await client.reportCashierBillResult(jobName: job.name, status: 'Printed');
+    cashierAckName = null;
+    cashierAckStatus = null;
   }
 
   Future<void> flushPendingAcks(
@@ -286,6 +300,11 @@ void printerBackgroundOnStart(ServiceInstance service) async {
       String? lastError;
 
       for (final job in jobs) {
+        if (uncertainKitchenJobs.contains(job.jobId)) {
+          failed += 1;
+          lastError = '${job.jobId}: delivery uncertain; check paper before retrying';
+          continue;
+        }
         if (waitingAckIds.contains(job.jobId)) {
           continue;
         }
@@ -324,6 +343,9 @@ void printerBackgroundOnStart(ServiceInstance service) async {
           await pendingAckStore.remove(job.jobId);
           printed += 1;
         } catch (error) {
+          if (error is PrinterDeliveryUncertainException) {
+            uncertainKitchenJobs.add(job.jobId);
+          }
           failed += 1;
           lastError =
               '${job.jobId}: ${error.toString().replaceFirst('Exception: ', '')}';
