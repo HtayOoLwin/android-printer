@@ -19,7 +19,7 @@ class ErpNextPrintService {
     required String username,
     required String password,
   }) async {
-    final client = HttpClient();
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
     try {
       final request = await client.postUrl(
         Uri.parse('$baseUrl/api/method/login'),
@@ -31,8 +31,8 @@ class ErpNextPrintService {
         '&pwd=${Uri.encodeQueryComponent(password)}',
       );
 
-      final response = await request.close();
-      final body = await response.transform(utf8.decoder).join();
+      final response = await request.close().timeout(const Duration(seconds: 20));
+      final body = await response.transform(utf8.decoder).join().timeout(const Duration(seconds: 30));
 
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw Exception(
@@ -178,7 +178,7 @@ class ErpNextPrintService {
       throw Exception('ERPNext is not logged in.');
     }
 
-    final client = HttpClient();
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
     try {
       final uri = Uri.parse('$baseUrl$path');
       final HttpClientRequest request;
@@ -206,8 +206,8 @@ class ErpNextPrintService {
         );
       }
 
-      final response = await request.close();
-      final body = await response.transform(utf8.decoder).join();
+      final response = await request.close().timeout(const Duration(seconds: 20));
+      final body = await response.transform(utf8.decoder).join().timeout(const Duration(seconds: 30));
 
       if (response.statusCode == 401 || response.statusCode == 403) {
         _sid = null;
