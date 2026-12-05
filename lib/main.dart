@@ -318,6 +318,11 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
       throw Exception('Login to ERPNext first.');
     }
 
+    final delivery = PrintDeliveryStore(service.baseUrl);
+    for (final ack in await _pendingAckStore.load()) {
+      await service.markPrintedValues(salesOrder: ack.salesOrder, printerName: ack.printerName, items: ack.items);
+      await _pendingAckStore.remove(ack.jobId);
+    }
     final jobs = await service.getPendingJobs();
 
     if (!mounted) return;
@@ -335,6 +340,10 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
 
     for (final job in jobs) {
       try {
+        if (await delivery.isUncertain(job.jobId)) {
+          errors.add('${job.jobId}: delivery uncertain; check paper before retrying');
+          continue;
+        }
         final printer = _findPrinter(job.printerName);
 
         if (printer == null) {
@@ -348,13 +357,14 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
           'Printing ${job.tableNumber} → ${printer.name} ...',
         );
 
-        await _printJob(job, printer);
+        await _printJob(job, printer, () => delivery.beginKitchen(job.jobId));
 
         // Persist ACK before calling ERPNext. If the printer succeeds but the
         // network drops during ACK, background retry will send only the ACK
         // instead of printing the same ticket again.
         final ack = PendingPrintAck.fromJob(job);
         await _pendingAckStore.add(ack);
+        await delivery.clearKitchen(job.jobId);
 
         await service.markPrintedValues(
           salesOrder: ack.salesOrder,
@@ -407,6 +417,7 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
   Future<void> _printJob(
     PrintJob job,
     PrinterConfig printer,
+    Future<void> Function() beforeSend,
   ) async {
     final bytes = await _ticketBuilder.build(
       paperWidth: printer.paperWidth,
@@ -434,6 +445,7 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
         ip: printer.ip,
         port: printer.port,
         bytes: bytes,
+        beforeSend: beforeSend,
       );
       return;
     }
@@ -444,6 +456,7 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
       );
     }
 
+    await beforeSend();
     await _bluetoothService.printBytes(
       macAddress: printer.bluetoothMac,
       bytes: bytes,
