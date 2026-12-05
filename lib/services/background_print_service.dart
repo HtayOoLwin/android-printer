@@ -15,7 +15,6 @@ import 'pending_ack_store.dart';
 import 'printer_settings_store.dart';
 import 'server_settings_store.dart';
 import 'wifi_printer_service.dart';
-import 'local_print_server.dart';
 
 const _notificationId = 9017;
 
@@ -78,6 +77,8 @@ void printerBackgroundOnStart(ServiceInstance service) async {
   ErpNextPrintService? erpNextService;
   bool processing = false;
   Timer? timer;
+  CashierBillJob? waitingCashierJob;
+  bool stopping = false;
 
   Future<void> emitStatus(
     String message, {
@@ -146,6 +147,7 @@ void printerBackgroundOnStart(ServiceInstance service) async {
   Future<void> printJob(
     PrintJob job,
     PrinterConfig printer,
+    Future<void> Function() beforeSend,
   ) async {
     final bytes = await ticketBuilder.build(
       paperWidth: printer.paperWidth,
@@ -173,6 +175,8 @@ void printerBackgroundOnStart(ServiceInstance service) async {
         ip: printer.ip,
         port: printer.port,
         bytes: bytes,
+        connectionAttempts: 1,
+        beforeSend: beforeSend,
       );
       return;
     }
@@ -183,6 +187,7 @@ void printerBackgroundOnStart(ServiceInstance service) async {
       );
     }
 
+    await beforeSend();
     await bluetoothService.printBytes(
       macAddress: printer.bluetoothMac,
       bytes: bytes,
@@ -192,6 +197,7 @@ void printerBackgroundOnStart(ServiceInstance service) async {
   Future<void> printCashierBill(
     CashierBillJob job,
     PrinterConfig printer,
+    Future<void> Function() beforeSend,
   ) async {
     if (job.renderMode != 'HTML') {
       throw StateError('Unsupported cashier bill mode: ${job.renderMode}');
@@ -205,11 +211,14 @@ void printerBackgroundOnStart(ServiceInstance service) async {
         ip: printer.ip,
         port: printer.port,
         bytes: bytes,
+        connectionAttempts: 1,
+        beforeSend: beforeSend,
       );
     } else {
       if (printer.bluetoothMac.isEmpty) {
         throw StateError('Missing Bluetooth MAC for cashier printer.');
       }
+      await beforeSend();
       await bluetoothService.printBytes(
         macAddress: printer.bluetoothMac,
         bytes: bytes,
@@ -221,28 +230,46 @@ void printerBackgroundOnStart(ServiceInstance service) async {
     ErpNextPrintService client,
     List<PrinterConfig> printers,
   ) async {
-    // Only claim bills when an explicitly saved Cashier printer exists.
+    final delivery = PrintDeliveryStore(client.baseUrl);
+    final previous = await delivery.loadCashier();
+    if (previous != null) {
+      final status = previous['status'] == 'Sending' ? 'Failed' : previous['status'].toString();
+      await client.reportCashierBillResult(
+        jobName: previous['name'].toString(),
+        status: status,
+        errorMessage: previous['status'] == 'Sending'
+            ? 'Delivery uncertain after restart. Check paper before reprint.'
+            : (previous['error'] ?? '').toString(),
+      );
+      await delivery.clearCashier();
+    }
     final cashier = findPrinter(printers, 'Cashier');
-    if (cashier == null) return;
-    final job = await client.claimCashierBill([cashier.name]);
+    if (cashier == null || stopping) return;
+    // Avoid claiming a new receipt when the local printer is unreachable.
+    if (waitingCashierJob == null && cashier.connectionType == PrinterConnectionType.wifi) {
+      await wifiService.testConnection(ip: cashier.ip, port: cashier.port);
+    }
+    final job = waitingCashierJob ?? await client.claimCashierBill([cashier.name]);
     if (job == null) return;
+    waitingCashierJob = job;
     try {
       await emitStatus('Printing cashier bill ${job.name}');
-      await printCashierBill(job, cashier);
+      await printCashierBill(job, cashier, () async {
+        if (stopping) throw PrinterConnectionException('Worker stopping');
+        await delivery.saveCashier(job.name, 'Sending');
+      });
+    } on PrinterConnectionException {
+      // No bytes were sent. Retry on the next cycle.
+      rethrow;
     } catch (error) {
-      await client.reportCashierBillResult(
-        jobName: job.name,
-        status: 'Failed',
-        errorMessage: error.toString(),
-      );
+      waitingCashierJob = null;
+      await delivery.saveCashier(job.name, 'Failed', error.toString());
       rethrow;
     }
-    // Never send a failure report if printing succeeded but ACK failed:
-    // the physical paper may have printed. Server timeout needs manual review.
-    await client.reportCashierBillResult(
-      jobName: job.name,
-      status: 'Printed',
-    );
+    waitingCashierJob = null;
+    await delivery.saveCashier(job.name, 'Printed');
+    await client.reportCashierBillResult(jobName: job.name, status: 'Printed');
+    await delivery.clearCashier();
   }
 
   Future<void> flushPendingAcks(
@@ -261,29 +288,14 @@ void printerBackgroundOnStart(ServiceInstance service) async {
     }
   }
 
-  final localServer = LocalPrintServer(
-    loadPrinters: printerSettingsStore.loadPrinters,
-    printKitchen: printJob,
-    printCashier: printCashierBill,
-  );
   Future<void> runCycle() async {
-    if (processing) {
+    if (processing || stopping) {
       return;
     }
 
     processing = true;
 
     try {
-      try {
-        if (await LocalPrintSettings.enabled()) {
-          await localServer.start();
-          await localServer.drainOne();
-        } else {
-          await localServer.stop();
-        }
-      } catch (error) {
-        await emitStatus('Local print error: $error', error: true);
-      }
       final client = await getConnectedService();
       // Retry queued printer settings independently of print jobs.
       await counterSyncStore.flush(client);
@@ -296,15 +308,22 @@ void printerBackgroundOnStart(ServiceInstance service) async {
       final printers = await printerSettingsStore.loadPrinters();
       final jobs = await client.getPendingJobs();
       final waitingAckIds = await pendingAckStore.jobIds();
+      final delivery = PrintDeliveryStore(client.baseUrl);
+      final unavailablePrinters = <String>{};
 
       var printed = 0;
       var failed = 0;
       String? lastError;
 
       for (final job in jobs) {
-        if (waitingAckIds.contains(job.jobId)) {
+        if (stopping) break;
+        if (waitingAckIds.contains(job.jobId)) continue;
+        if (await delivery.isUncertain(job.jobId)) {
+          failed += 1;
+          lastError = '${job.jobId}: delivery uncertain; check paper before retrying';
           continue;
         }
+        if (unavailablePrinters.contains(job.printerName)) continue;
 
         final printer = findPrinter(
           printers,
@@ -324,12 +343,16 @@ void printerBackgroundOnStart(ServiceInstance service) async {
             pending: jobs.length,
           );
 
-          await printJob(job, printer);
+          await printJob(job, printer, () async {
+            if (stopping) throw PrinterConnectionException('Worker stopping');
+            await delivery.beginKitchen(job.jobId);
+          });
 
           // Persist the successful printer write before calling ERPNext.
           // If the network drops during ACK, the next cycle retries only ACK.
           final ack = PendingPrintAck.fromJob(job);
           await pendingAckStore.add(ack);
+          await delivery.clearKitchen(job.jobId);
 
           await client.markPrintedValues(
             salesOrder: ack.salesOrder,
@@ -340,6 +363,7 @@ void printerBackgroundOnStart(ServiceInstance service) async {
           await pendingAckStore.remove(job.jobId);
           printed += 1;
         } catch (error) {
+          unavailablePrinters.add(job.printerName);
           failed += 1;
           lastError =
               '${job.jobId}: ${error.toString().replaceFirst('Exception: ', '')}';
@@ -347,7 +371,7 @@ void printerBackgroundOnStart(ServiceInstance service) async {
       }
 
       try {
-        await runCashierCycle(client, printers);
+        if (!stopping) await runCashierCycle(client, printers);
       } catch (error) {
         failed += 1;
         lastError = 'Cashier bill: $error';
@@ -386,12 +410,11 @@ void printerBackgroundOnStart(ServiceInstance service) async {
   }
 
   service.on('stopService').listen((event) async {
+    stopping = true;
     timer?.cancel();
-    await localServer.stop();
     while (processing) {
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
-    await localServer.stop();
     await bluetoothService.disconnect();
     service.stopSelf();
   });

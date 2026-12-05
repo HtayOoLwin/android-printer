@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'models/print_job.dart';
 import 'models/printer_config.dart';
 import 'services/background_print_service.dart';
-import 'services/local_print_server.dart';
 import 'services/bluetooth_printer_service.dart';
 import 'services/erpnext_print_service.dart';
 import 'services/kitchen_ticket_builder.dart';
@@ -242,6 +241,11 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
       });
 
       _setStatus(silent ? 'Auto login successful.' : 'ERPNext login successful.');
+      if (_rememberMe) {
+        await _setAutoPrint(true);
+      } else {
+        _setStatus('Login successful. Enable Remember Me for background Auto Print.');
+      }
       await _refreshKitchenCounters(restore: true);
       await _checkPrinterStatuses();
       await _refreshPendingCount();
@@ -306,7 +310,7 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
 
   Future<void> _printPendingJobs() async {
     if (await isPrinterBackgroundRunning()) {
-      _setStatus('Stop background worker before manual printing.');
+      _setStatus('Auto Print is running. Pending jobs are handled by the worker.');
       return;
     }
     final service = _erpNextService;
@@ -314,6 +318,11 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
       throw Exception('Login to ERPNext first.');
     }
 
+    final delivery = PrintDeliveryStore(service.baseUrl);
+    for (final ack in await _pendingAckStore.load()) {
+      await service.markPrintedValues(salesOrder: ack.salesOrder, printerName: ack.printerName, items: ack.items);
+      await _pendingAckStore.remove(ack.jobId);
+    }
     final jobs = await service.getPendingJobs();
 
     if (!mounted) return;
@@ -331,6 +340,10 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
 
     for (final job in jobs) {
       try {
+        if (await delivery.isUncertain(job.jobId)) {
+          errors.add('${job.jobId}: delivery uncertain; check paper before retrying');
+          continue;
+        }
         final printer = _findPrinter(job.printerName);
 
         if (printer == null) {
@@ -344,13 +357,14 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
           'Printing ${job.tableNumber} → ${printer.name} ...',
         );
 
-        await _printJob(job, printer);
+        await _printJob(job, printer, () => delivery.beginKitchen(job.jobId));
 
         // Persist ACK before calling ERPNext. If the printer succeeds but the
         // network drops during ACK, background retry will send only the ACK
         // instead of printing the same ticket again.
         final ack = PendingPrintAck.fromJob(job);
         await _pendingAckStore.add(ack);
+        await delivery.clearKitchen(job.jobId);
 
         await service.markPrintedValues(
           salesOrder: ack.salesOrder,
@@ -403,6 +417,7 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
   Future<void> _printJob(
     PrintJob job,
     PrinterConfig printer,
+    Future<void> Function() beforeSend,
   ) async {
     final bytes = await _ticketBuilder.build(
       paperWidth: printer.paperWidth,
@@ -430,6 +445,7 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
         ip: printer.ip,
         port: printer.port,
         bytes: bytes,
+        beforeSend: beforeSend,
       );
       return;
     }
@@ -440,50 +456,13 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
       );
     }
 
+    await beforeSend();
     await _bluetoothService.printBytes(
       macAddress: printer.bluetoothMac,
       bytes: bytes,
     );
   }
 
-  Future<void> _configureLocalPrint() async {
-    try {
-      final enabled = await LocalPrintSettings.enabled();
-      final token = await LocalPrintSettings.token();
-      final addresses = await LocalPrintSettings.addresses();
-      if (!mounted) return;
-      final selected = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Local Print Server'),
-          content: SingleChildScrollView(child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(enabled ? 'Local server enabled' : 'Local server disabled'),
-              const Text('Trusted local Wi-Fi only.'),
-              SelectableText(addresses.isEmpty ? 'No IPv4 address found' : addresses.join('\n')),
-              const Text('Bearer token (keep private):'),
-              SelectableText(token),
-            ],
-          )),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
-            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Disable')),
-            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Enable')),
-          ],
-        ),
-      );
-      if (selected == null) return;
-      await LocalPrintSettings.setEnabled(selected);
-      if (selected) await startPrinterBackgroundService();
-      if (!mounted) return;
-      if (selected) setState(() => _autoPrint = true);
-      _setStatus(selected ? 'Local print enabled. Check /health.' : 'Local print disabled.');
-    } catch (error) {
-      _setStatus('Local server error: $error');
-    }
-  }
   Future<void> _setAutoPrint(bool enabled) async {
     if (!enabled) {
       stopPrinterBackgroundService();
@@ -504,6 +483,10 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
       return;
     }
 
+    if (!_rememberMe) {
+      _setStatus('Enable Remember Me and log in again to start Auto Print.');
+      return;
+    }
     try {
       await startPrinterBackgroundService();
 
@@ -982,9 +965,7 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
                 fontSize: 20, fontWeight: FontWeight.bold)),
             ),
           ]),
-          OutlinedButton.icon(onPressed: _busy ? null : _configureLocalPrint,
-          icon: const Icon(Icons.wifi), label: const Text('Local Print Server')),
-        _buildPrinterEditor(),
+          _buildPrinterEditor(),
         ],
       );
     }
@@ -1079,7 +1060,7 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
                       )),
                       const SizedBox(width: 8),
                       Expanded(child: FilledButton.icon(
-                        onPressed: _busy ? null :
+                        onPressed: _busy || _autoPrint ? null :
                           () => _runAction(_printPendingJobs),
                         icon: const Icon(Icons.print),
                         label: const Text('Print Pending'),
@@ -1160,8 +1141,6 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
             const Icon(Icons.print, size: 64),
             const SizedBox(height: 12),
             _buildServerCard(),
-            OutlinedButton.icon(onPressed: _busy ? null : _configureLocalPrint,
-              icon: const Icon(Icons.wifi), label: const Text('Local Print Server')),
             Card(child: Padding(
               padding: const EdgeInsets.all(12), child: Text(_status),
             )),

@@ -98,9 +98,63 @@ class PendingAckStore {
 
   Future<void> _save(List<PendingPrintAck> items) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
+    final saved = await prefs.setString(
       _key,
       jsonEncode(items.map((item) => item.toJson()).toList()),
     );
+    if (!saved) throw StateError('Could not persist pending print acknowledgement');
+  }
+}
+
+ 
+/// Record an attempted write before handing bytes to a physical printer.
+/// A surviving marker means the delivery outcome requires human review.
+class PrintDeliveryStore {
+  PrintDeliveryStore(String baseUrl)
+      : _prefix = 'print_delivery_v1_${Uri.encodeComponent(baseUrl)}_';
+  final String _prefix;
+
+  Future<bool> isUncertain(String jobId) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    return prefs.getBool('${_prefix}kitchen_$jobId') ?? false;
+  }
+
+  Future<void> beginKitchen(String jobId) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.setBool('${_prefix}kitchen_$jobId', true)) {
+      throw StateError('Could not persist print delivery marker');
+    }
+  }
+
+  Future<void> clearKitchen(String jobId) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.remove('${_prefix}kitchen_$jobId')) {
+      throw StateError('Could not clear print delivery marker');
+    }
+  }
+
+  Future<Map<String, dynamic>?> loadCashier() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    final raw = prefs.getString('${_prefix}cashier');
+    if (raw == null) return null;
+    return Map<String, dynamic>.from(jsonDecode(raw) as Map);
+  }
+
+  Future<void> saveCashier(String name, String status, [String error = '']) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.setString('${_prefix}cashier', jsonEncode({
+      'name': name, 'status': status, 'error': error,
+    }))) {
+      throw StateError('Could not persist cashier delivery state');
+    }
+  }
+
+  Future<void> clearCashier() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.remove('${_prefix}cashier')) {
+      throw StateError('Could not clear cashier delivery state');
+    }
   }
 }
