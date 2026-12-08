@@ -456,10 +456,10 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
       );
     }
 
-    await beforeSend();
     await _bluetoothService.printBytes(
       macAddress: printer.bluetoothMac,
       bytes: bytes,
+      beforeSend: beforeSend,
     );
   }
 
