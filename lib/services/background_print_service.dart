@@ -448,7 +448,7 @@ void printerBackgroundOnStart(ServiceInstance service) async {
         );
       } else {
         await emitStatus(
-          'Running • Printed $printed • Pending ${remainingCount}',
+          'Running • Printed $printed • Pending $remainingCount',
           pending: remainingCount,
         );
       }
