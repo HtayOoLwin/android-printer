@@ -257,10 +257,17 @@ void printerBackgroundOnStart(ServiceInstance service) async {
       await delivery.clearCashier();
     }
     final cashier = findPrinter(printers, 'Cashier');
-    if (cashier == null || stopping) return;
+    if (stopping) return;
+    if (cashier == null) {
+      throw StateError('Saved Cashier printer not found.');
+    }
     // Avoid claiming a new receipt when the local printer is unreachable.
     if (waitingCashierJob == null && cashier.connectionType == PrinterConnectionType.wifi) {
-      await wifiService.testConnection(ip: cashier.ip, port: cashier.port);
+      try {
+        await wifiService.testConnection(ip: cashier.ip, port: cashier.port);
+      } catch (error) {
+        throw StateError('Cashier connection ${cashier.ip}:${cashier.port}: $error');
+      }
     }
     final job = waitingCashierJob ?? await client.claimCashierBill([cashier.name]);
     if (job == null) return;
@@ -311,26 +318,38 @@ void printerBackgroundOnStart(ServiceInstance service) async {
 
     try {
       final client = await getConnectedService();
-      // Retry queued printer settings independently of print jobs.
-      await counterSyncStore.flush(client);
-
-      // Important: ACK first. If a ticket already reached the printer but the
-      // previous server acknowledgement failed, retry the ACK instead of
-      // printing the same ticket again.
-      await flushPendingAcks(client);
-
       final printers = await printerSettingsStore.loadPrinters();
-      final jobs = await client.getPendingJobs();
-      final waitingAckIds = await pendingAckStore.jobIds();
+      final issues = <String>[];
+      var printed = 0;
+      var failed = 0;
+      String? lastError;
+
+      // Settings sync failure must not block either print path.
+      try {
+        await counterSyncStore.flush(client);
+      } catch (error) {
+        issues.add('Printer settings sync: $error');
+      }
+
+      // Preserve kitchen ACK-before-print safety. If reconciliation fails,
+      // skip kitchen printing for this cycle, but still handle cashier jobs.
+      var jobs = <PrintJob>[];
+      var waitingAckIds = <String>{};
+      var kitchenReady = false;
+      try {
+        await flushPendingAcks(client);
+        jobs = await client.getPendingJobs();
+        waitingAckIds = (await pendingAckStore.jobIds()).toSet();
+        kitchenReady = true;
+      } catch (error) {
+        issues.add('Kitchen polling/ACK: $error');
+        jobs = <PrintJob>[];
+      }
       final delivery = PrintDeliveryStore(client.baseUrl);
       final queues = <String, List<PrintJob>>{};
       final assigned = <String, PrinterConfig>{};
       final seen = <String>{};
       final completed = <String>{};
-
-      var printed = 0;
-      var failed = 0;
-      String? lastError;
 
       for (final job in jobs) {
         if (stopping) break;
@@ -396,7 +415,7 @@ void printerBackgroundOnStart(ServiceInstance service) async {
             } catch (error) {
               if (cashierKey != null) defer(cashierKey);
               failed++;
-              lastError = 'Cashier bill: $error';
+              issues.add('Cashier bill: $error');
             }
           }
           if (cashierKey != null && queues.containsKey(cashierKey)) {
@@ -404,14 +423,26 @@ void printerBackgroundOnStart(ServiceInstance service) async {
           }
         }(),
       ]);
-      await flushPendingAcks(client);
+      if (kitchenReady) {
+        try {
+          await flushPendingAcks(client);
+        } catch (error) {
+          issues.add('Kitchen ACK: $error');
+        }
+      }
       final remainingCount = jobs.where((j) => !completed.contains(j.jobId)).length;
       failures = 0;
 
-      if (failed > 0) {
+      if (lastError != null) issues.add(lastError!);
+      if (issues.any((message) =>
+          message.contains('session expired') ||
+          message.contains('not logged in'))) {
+        erpNextService = null;
+      }
+      if (failed > 0 || issues.isNotEmpty) {
         await emitStatus(
-          'Printed $printed, failed $failed, pending ${remainingCount}. '
-          '${lastError ?? ''}',
+          'Kitchen printed $printed, failed $failed, pending $remainingCount. '
+          '${issues.join(' | ')}',
           pending: remainingCount,
           error: true,
         );
