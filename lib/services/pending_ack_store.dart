@@ -49,6 +49,12 @@ class PendingPrintAck {
 
 class PendingAckStore {
   static const _key = 'pending_print_acks_v1';
+  Future<void> _tail = Future<void>.value();
+  Future<void> _serial(Future<void> Function() action) {
+    final next = _tail.then((_) => action());
+    _tail = next.then<void>((_) {}, onError: (Object e, StackTrace st) {});
+    return next;
+  }
 
   Future<List<PendingPrintAck>> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -74,7 +80,7 @@ class PendingAckStore {
     }
   }
 
-  Future<void> add(PendingPrintAck ack) async {
+  Future<void> add(PendingPrintAck ack) => _serial(() async {
     final current = await load();
 
     if (current.any((item) => item.jobId == ack.jobId)) {
@@ -82,14 +88,14 @@ class PendingAckStore {
     }
 
     await _save([...current, ack]);
-  }
+  });
 
-  Future<void> remove(String jobId) async {
+  Future<void> remove(String jobId) => _serial(() async {
     final current = await load();
     await _save(
       current.where((item) => item.jobId != jobId).toList(),
     );
-  }
+  });
 
   Future<Set<String>> jobIds() async {
     final current = await load();

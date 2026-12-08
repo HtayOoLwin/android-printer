@@ -53,6 +53,7 @@ class BluetoothPrinterService {
   Future<void> printBytes({
     required String macAddress,
     required List<int> bytes,
+    Future<void> Function()? beforeSend,
   }) async {
     final alreadyConnected = await PrintBluetoothThermal.connectionStatus;
 
@@ -66,6 +67,7 @@ class BluetoothPrinterService {
       await connect(macAddress);
     }
 
+    await beforeSend?.call();
     final success = await PrintBluetoothThermal.writeBytes(bytes);
     if (!success) {
       throw Exception('Bluetooth print failed.');

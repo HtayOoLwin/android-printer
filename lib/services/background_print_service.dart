@@ -79,6 +79,18 @@ void printerBackgroundOnStart(ServiceInstance service) async {
   Timer? timer;
   CashierBillJob? waitingCashierJob;
   bool stopping = false;
+  int failures = 0;
+  final retryAfter = <String, DateTime>{};
+  final retryCounts = <String, int>{};
+  String keyFor(PrinterConfig p) => p.connectionType == PrinterConnectionType.wifi
+      ? 'wifi:${p.ip.trim()}:${p.port}' : 'bluetooth';
+  bool ready(String key) => !(retryAfter[key]?.isAfter(DateTime.now()) ?? false);
+  void recover(String key) { retryAfter.remove(key); retryCounts.remove(key); }
+  void defer(String key) {
+    final count = (retryCounts[key] ?? 0) + 1;
+    retryCounts[key] = count;
+    retryAfter[key] = DateTime.now().add(Duration(seconds: count == 1 ? 5 : count == 2 ? 10 : 20));
+  }
 
   Future<void> emitStatus(
     String message, {
@@ -187,10 +199,10 @@ void printerBackgroundOnStart(ServiceInstance service) async {
       );
     }
 
-    await beforeSend();
     await bluetoothService.printBytes(
       macAddress: printer.bluetoothMac,
       bytes: bytes,
+      beforeSend: beforeSend,
     );
   }
 
@@ -218,10 +230,10 @@ void printerBackgroundOnStart(ServiceInstance service) async {
       if (printer.bluetoothMac.isEmpty) {
         throw StateError('Missing Bluetooth MAC for cashier printer.');
       }
-      await beforeSend();
       await bluetoothService.printBytes(
         macAddress: printer.bluetoothMac,
         bytes: bytes,
+        beforeSend: beforeSend,
       );
     }
   }
@@ -309,7 +321,10 @@ void printerBackgroundOnStart(ServiceInstance service) async {
       final jobs = await client.getPendingJobs();
       final waitingAckIds = await pendingAckStore.jobIds();
       final delivery = PrintDeliveryStore(client.baseUrl);
-      final unavailablePrinters = <String>{};
+      final queues = <String, List<PrintJob>>{};
+      final assigned = <String, PrinterConfig>{};
+      final seen = <String>{};
+      final completed = <String>{};
 
       var printed = 0;
       var failed = 0;
@@ -323,7 +338,7 @@ void printerBackgroundOnStart(ServiceInstance service) async {
           lastError = '${job.jobId}: delivery uncertain; check paper before retrying';
           continue;
         }
-        if (unavailablePrinters.contains(job.printerName)) continue;
+        if (job.jobId.isEmpty || !seen.add(job.jobId)) continue;
 
         final printer = findPrinter(
           printers,
@@ -337,62 +352,75 @@ void printerBackgroundOnStart(ServiceInstance service) async {
           continue;
         }
 
-        try {
-          await emitStatus(
-            'Printing ${job.tableNumber} → ${printer.name}',
-            pending: jobs.length,
-          );
+        assigned[job.jobId] = printer;
+        (queues[keyFor(printer)] ??= []).add(job);
+      }
 
-          await printJob(job, printer, () async {
-            if (stopping) throw PrinterConnectionException('Worker stopping');
-            await delivery.beginKitchen(job.jobId);
-          });
-
-          // Persist the successful printer write before calling ERPNext.
-          // If the network drops during ACK, the next cycle retries only ACK.
-          final ack = PendingPrintAck.fromJob(job);
-          await pendingAckStore.add(ack);
-          await delivery.clearKitchen(job.jobId);
-
-          await client.markPrintedValues(
-            salesOrder: ack.salesOrder,
-            printerName: ack.printerName,
-            items: ack.items,
-          );
-
-          await pendingAckStore.remove(job.jobId);
-          printed += 1;
-        } catch (error) {
-          unavailablePrinters.add(job.printerName);
-          failed += 1;
-          lastError =
-              '${job.jobId}: ${error.toString().replaceFirst('Exception: ', '')}';
+      Future<void> processQueue(String key, List<PrintJob> queue) async {
+        if (!ready(key)) return;
+        for (final job in queue) {
+          if (stopping) break;
+          final printer = assigned[job.jobId]!;
+          try {
+            await printJob(job, printer, () async {
+              if (stopping) throw PrinterConnectionException('Worker stopping');
+              await delivery.beginKitchen(job.jobId);
+            });
+            final ack = PendingPrintAck.fromJob(job);
+            await pendingAckStore.add(ack);
+            await delivery.clearKitchen(job.jobId);
+            completed.add(job.jobId);
+            printed++;
+            recover(key);
+          } catch (error) {
+            defer(key);
+            failed++;
+            lastError = '${job.jobId}: $error';
+            break;
+          }
         }
       }
 
-      try {
-        if (!stopping) await runCashierCycle(client, printers);
-      } catch (error) {
-        failed += 1;
-        lastError = 'Cashier bill: $error';
-      }
-
-      final remaining = await client.getPendingJobs();
+      final cashier = findPrinter(printers, 'Cashier');
+      final cashierKey = cashier == null ? null : keyFor(cashier);
+      await Future.wait<void>([
+        for (final entry in queues.entries)
+          if (entry.key != cashierKey) processQueue(entry.key, entry.value),
+        () async {
+          if (!stopping && (cashierKey == null || ready(cashierKey))) {
+            try {
+              await runCashierCycle(client, printers);
+              if (cashierKey != null) recover(cashierKey);
+            } catch (error) {
+              if (cashierKey != null) defer(cashierKey);
+              failed++;
+              lastError = 'Cashier bill: $error';
+            }
+          }
+          if (cashierKey != null && queues.containsKey(cashierKey)) {
+            await processQueue(cashierKey, queues[cashierKey]!);
+          }
+        }(),
+      ]);
+      await flushPendingAcks(client);
+      final remainingCount = jobs.where((j) => !completed.contains(j.jobId)).length;
+      failures = 0;
 
       if (failed > 0) {
         await emitStatus(
-          'Printed $printed, failed $failed, pending ${remaining.length}. '
+          'Printed $printed, failed $failed, pending ${remainingCount}. '
           '${lastError ?? ''}',
-          pending: remaining.length,
+          pending: remainingCount,
           error: true,
         );
       } else {
         await emitStatus(
-          'Running • Printed $printed • Pending ${remaining.length}',
-          pending: remaining.length,
+          'Running • Printed $printed • Pending ${remainingCount}',
+          pending: remainingCount,
         );
       }
     } catch (error) {
+      failures++;
       final message = error.toString().replaceFirst('Exception: ', '');
 
       if (message.contains('session expired') ||
@@ -425,10 +453,12 @@ void printerBackgroundOnStart(ServiceInstance service) async {
 
   await emitStatus('Auto Print started.');
 
-  timer = Timer.periodic(
-    const Duration(seconds: 5),
-    (_) => runCycle(),
-  );
-
-  await runCycle();
+  Future<void> tick() async {
+    if (stopping) return;
+    await runCycle();
+    if (stopping) return;
+    final seconds = failures <= 1 ? 5 : failures == 2 ? 10 : failures == 3 ? 20 : 30;
+    timer = Timer(Duration(seconds: seconds), () { unawaited(tick()); });
+  }
+  await tick();
 }
