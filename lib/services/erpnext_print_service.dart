@@ -60,8 +60,9 @@ class ErpNextPrintService {
 
   Future<List<PrintJob>> getPendingJobs() async {
     final response = await _requestJson(
-      method: 'GET',
+      method: 'POST',
       path: '/api/method/bcn_get_pending_print_jobs',
+      form: const <String, String>{},
     );
 
     final message = response['message'];
@@ -286,7 +287,7 @@ class ErpNextPrintService {
 
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw Exception(
-          'ERPNext API error (${response.statusCode}): ${_extractError(body)}',
+          'ERPNext API error ($method $path, ${response.statusCode}): ${_extractError(body)}',
         );
       }
 
