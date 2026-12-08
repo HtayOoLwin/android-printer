@@ -76,7 +76,7 @@ class PendingAckStore {
           .where((ack) => ack.jobId.isNotEmpty)
           .toList();
     } catch (_) {
-      return const [];
+      throw StateError('Pending ACK storage is unreadable. Review before printing.');
     }
   }
 
@@ -148,10 +148,11 @@ class PrintDeliveryStore {
     return Map<String, dynamic>.from(jsonDecode(raw) as Map);
   }
 
-  Future<void> saveCashier(String name, String status, [String error = '']) async {
+  Future<void> saveCashier(String name, String status, [String error = '', int? attemptCount]) async {
     final prefs = await SharedPreferences.getInstance();
     if (!await prefs.setString('${_prefix}cashier', jsonEncode({
       'name': name, 'status': status, 'error': error,
+      'attempt_count': attemptCount,
     }))) {
       throw StateError('Could not persist cashier delivery state');
     }

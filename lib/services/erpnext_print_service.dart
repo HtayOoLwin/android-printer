@@ -65,22 +65,30 @@ class ErpNextPrintService {
     );
 
     final message = response['message'];
-    if (message is! Map) {
-      return const [];
+    if (message is! Map || message['success'] != true || message['api_version'] != 2) {
+      throw StateError('Kitchen Print API V2 required. Printing paused.');
     }
 
     final rawJobs = message['jobs'];
     if (rawJobs is! List) {
-      return const [];
+      throw StateError('Invalid kitchen job response.');
     }
 
-    return rawJobs
+    final jobs = rawJobs
         .map(
           (job) => PrintJob.fromJson(
             Map<String, dynamic>.from(job as Map),
           ),
         )
         .toList();
+    for (final job in jobs) {
+      if (job.jobId.isEmpty || job.items.isEmpty ||
+          job.items.any((item) => !item.hasValidSnapshot) ||
+          job.items.map((item) => item.rowName).toSet().length != job.items.length) {
+        throw StateError('Invalid ACK V2 snapshot for ${job.jobId}. Printing paused.');
+      }
+    }
+    return jobs;
   }
 
   /// Claims at most one Pending BCN Print Job. This call mutates server state.
@@ -92,29 +100,45 @@ class ErpNextPrintService {
       form: {'printers': jsonEncode(printerNames)},
     );
     final message = result['message'];
-    if (message is! Map || message['job'] == null) return null;
-    return CashierBillJob.fromJson(
+    if (message is! Map || message['success'] != true || message['api_version'] != 2) {
+      throw StateError('Cashier Print API V2 required.');
+    }
+    if (message['job'] == null) return null;
+    final job = CashierBillJob.fromJson(
       Map<String, dynamic>.from(message['job'] as Map),
     );
+    if (job.name.isEmpty || job.attemptCount <= 0) {
+      throw StateError('Invalid cashier claim. Review server job before printing.');
+    }
+    return job;
   }
 
   Future<void> reportCashierBillResult({
     required String jobName,
     required String status,
     String errorMessage = '',
+    int? attemptCount,
   }) async {
     if (status != 'Printed' && status != 'Failed') {
       throw ArgumentError.value(status, 'status', 'Expected Printed or Failed');
     }
-    await _requestJson(
+    final response = await _requestJson(
       method: 'POST',
       path: '/api/method/bcn_print_job_result',
       form: {
         'job_name': jobName,
         'status': status,
         'error_message': errorMessage,
+        if (attemptCount != null) 'attempt_count': attemptCount.toString(),
       },
     );
+    final message = response['message'];
+    if (message is! Map || message['success'] != true ||
+        message['api_version'] != 2 || message['job_name'] != jobName ||
+        message['status'] != status ||
+        (attemptCount != null && message['attempt_count'] != attemptCount)) {
+      throw StateError('Cashier result not confirmed by server.');
+    }
   }
 
   Future<List<Map<String, dynamic>>> getKitchenCounters() async {
@@ -145,6 +169,7 @@ class ErpNextPrintService {
 
   Future<void> markPrinted(PrintJob job) {
     return markPrintedValues(
+      jobId: job.jobId,
       salesOrder: job.salesOrder,
       printerName: job.printerName,
       items: job.items.map((item) => item.toAckJson()).toList(),
@@ -152,20 +177,49 @@ class ErpNextPrintService {
   }
 
   Future<void> markPrintedValues({
+    required String jobId,
     required String salesOrder,
     required String printerName,
     required List<Map<String, dynamic>> items,
   }) async {
-    await _requestJson(
+    if (jobId.isEmpty || items.isEmpty || items.any((item) =>
+        !PrintJobItem.fromJson(item).hasValidSnapshot)) {
+      throw StateError('Legacy or invalid pending ACK for $jobId. Review printed paper before migration.');
+    }
+    final response = await _requestJson(
       method: 'POST',
       path: '/api/method/bcn_update_print_job',
       form: {
+        'job_id': jobId,
         'sales_order': salesOrder,
         'printer_name': printerName,
         'success': '1',
         'items': jsonEncode(items),
       },
     );
+    final message = response['message'];
+    if (message is! Map || message['success'] != true ||
+        message['api_version'] != 2 || message['job_id'] != jobId ||
+        message['sales_order'] != salesOrder || message['printer_name'] != printerName) {
+      throw StateError('Kitchen ACK not confirmed by server.');
+    }
+    final updated = message['updated_items'];
+    final skipped = message['skipped_items'];
+    if (updated is! List || skipped is! List) {
+      throw StateError('Invalid kitchen ACK response.');
+    }
+    final confirmed = <String, num>{};
+    for (final row in [...updated, ...skipped]) {
+      if (row is Map && row['row_name'] is String && row['printed_qty'] is num) {
+        confirmed[row['row_name'] as String] = row['printed_qty'] as num;
+      }
+    }
+    for (final item in items) {
+      final qty = confirmed[item['row_name']];
+      if (qty == null || !qty.isFinite || qty + 0.000001 < (item['target_printed_qty'] as num)) {
+        throw StateError('Kitchen ACK incomplete for $jobId.');
+      }
+    }
   }
 
   Future<Map<String, dynamic>> _requestJson({

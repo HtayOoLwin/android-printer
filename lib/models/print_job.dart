@@ -5,6 +5,8 @@ class PrintJobItem {
     required this.itemName,
     required this.qty,
     required this.kitchenNote,
+    this.basePrintedQty,
+    this.targetPrintedQty,
     this.uom = '',
     this.isFoc = false,
     this.isParcel = false,
@@ -14,6 +16,17 @@ class PrintJobItem {
   final String itemCode;
   final String itemName;
   final num qty;
+  final num? basePrintedQty;
+  final num? targetPrintedQty;
+
+  bool get hasValidSnapshot {
+    final base = basePrintedQty;
+    final target = targetPrintedQty;
+    return rowName.isNotEmpty && base != null && target != null &&
+        base.isFinite && target.isFinite && qty.isFinite &&
+        base >= 0 && qty > 0 && target > base &&
+        (target - base - qty).abs() <= 0.000001;
+  }
   final String uom;
   final String kitchenNote;
   final bool isFoc;
@@ -29,6 +42,8 @@ class PrintJobItem {
       itemCode: (json['item_code'] ?? '').toString(),
       itemName: (json['item_name'] ?? '').toString(),
       qty: (json['qty'] as num?) ?? 0,
+      basePrintedQty: json['base_printed_qty'] as num?,
+      targetPrintedQty: json['target_printed_qty'] as num?,
       uom: (json['uom'] ?? '').toString().trim(),
       kitchenNote: (json['kitchen_note'] ?? '').toString(),
       isFoc: _flag(json['custom_foc'] ?? json['foc']),
@@ -39,6 +54,8 @@ class PrintJobItem {
   Map<String, dynamic> toAckJson() => {
         'row_name': rowName,
         'qty': qty,
+        if (basePrintedQty != null) 'base_printed_qty': basePrintedQty,
+        if (targetPrintedQty != null) 'target_printed_qty': targetPrintedQty,
       };
 }
 

@@ -248,6 +248,7 @@ void printerBackgroundOnStart(ServiceInstance service) async {
       final status = previous['status'] == 'Sending' ? 'Failed' : previous['status'].toString();
       await client.reportCashierBillResult(
         jobName: previous['name'].toString(),
+        attemptCount: previous['attempt_count'] as int?,
         status: status,
         errorMessage: previous['status'] == 'Sending'
             ? 'Delivery uncertain after restart. Check paper before reprint.'
@@ -268,19 +269,19 @@ void printerBackgroundOnStart(ServiceInstance service) async {
       await emitStatus('Printing cashier bill ${job.name}');
       await printCashierBill(job, cashier, () async {
         if (stopping) throw PrinterConnectionException('Worker stopping');
-        await delivery.saveCashier(job.name, 'Sending');
+        await delivery.saveCashier(job.name, 'Sending', '', job.attemptCount);
       });
     } on PrinterConnectionException {
       // No bytes were sent. Retry on the next cycle.
       rethrow;
     } catch (error) {
       waitingCashierJob = null;
-      await delivery.saveCashier(job.name, 'Failed', error.toString());
+      await delivery.saveCashier(job.name, 'Failed', error.toString(), job.attemptCount);
       rethrow;
     }
     waitingCashierJob = null;
-    await delivery.saveCashier(job.name, 'Printed');
-    await client.reportCashierBillResult(jobName: job.name, status: 'Printed');
+    await delivery.saveCashier(job.name, 'Printed', '', job.attemptCount);
+    await client.reportCashierBillResult(jobName: job.name, status: 'Printed', attemptCount: job.attemptCount);
     await delivery.clearCashier();
   }
 
@@ -291,6 +292,7 @@ void printerBackgroundOnStart(ServiceInstance service) async {
 
     for (final ack in pendingAcks) {
       await client.markPrintedValues(
+        jobId: ack.jobId,
         salesOrder: ack.salesOrder,
         printerName: ack.printerName,
         items: ack.items,

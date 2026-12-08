@@ -320,7 +320,7 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
 
     final delivery = PrintDeliveryStore(service.baseUrl);
     for (final ack in await _pendingAckStore.load()) {
-      await service.markPrintedValues(salesOrder: ack.salesOrder, printerName: ack.printerName, items: ack.items);
+      await service.markPrintedValues(jobId: ack.jobId, salesOrder: ack.salesOrder, printerName: ack.printerName, items: ack.items);
       await _pendingAckStore.remove(ack.jobId);
     }
     final jobs = await service.getPendingJobs();
@@ -338,7 +338,9 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
     var successCount = 0;
     final errors = <String>[];
 
+    final seenJobs = <String>{};
     for (final job in jobs) {
+      if (!seenJobs.add(job.jobId)) continue;
       try {
         if (await delivery.isUncertain(job.jobId)) {
           errors.add('${job.jobId}: delivery uncertain; check paper before retrying');
@@ -367,6 +369,7 @@ class _PrinterWorkerScreenState extends State<PrinterWorkerScreen> {
         await delivery.clearKitchen(job.jobId);
 
         await service.markPrintedValues(
+          jobId: ack.jobId,
           salesOrder: ack.salesOrder,
           printerName: ack.printerName,
           items: ack.items,
